@@ -18,11 +18,19 @@ There is no editing. Files locked against editing by their author can be viewed,
 
 Requires macOS 13 or later.
 
-1. Download `PDO-Viewer-version.zip` from Releases and unpack it.
+1. Download `PDO-Viewer-version.zip` from [Releases](https://github.com/DDINGJOO/pdo-viewer/releases/latest) and unpack it.
 2. Move `PDO Viewer.app` to your Applications folder.
 3. The app is not notarized by Apple, so macOS blocks it the first time. Try to open it once, then click **Open Anyway** in **System Settings > Privacy & Security**.
 
 After that, double-click a `.pdo` file or drop it on a window.
+
+## Moving around the pattern
+
+- **Move:** drag with the left button, use the wheel, or scroll with two fingers
+- **Zoom:** pinch, or hold `⌘` and turn the mouse wheel
+- **Pick a part:** click it
+
+Drag the 3D model to turn it. Zoom with the mouse wheel or by pinching.
 
 ## Using the assembly guide
 

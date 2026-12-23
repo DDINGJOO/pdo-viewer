@@ -10,7 +10,9 @@ struct PatternView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
     final class Coordinator { var servedFocus = 0 }
 
-    func makeNSView(context: Context) -> NSScrollView {
+    func makeNSView(context: Context) -> NSScrollView { Self.scrollView(model) }
+
+    static func scrollView(_ model: ViewerModel) -> NSScrollView {
         let canvas = PatternCanvas(model)
         let scroll = NSScrollView()
         scroll.contentView = CenteringClipView()
@@ -134,7 +136,48 @@ final class PatternCanvas: NSView {
         }
     }
 
+    // MARK: Mouse
+
+    /// Point of the pattern that was grabbed; it stays under the pointer while dragging.
+    private var grabbed: CGPoint?
+    private var pressed = CGPoint.zero // in the window
+    private var isDragging = false
+
+    override func resetCursorRects() { addCursorRect(visibleRect, cursor: .openHand) }
+
+    override func mouseDown(with event: NSEvent) {
+        pressed = event.locationInWindow
+        grabbed = convert(pressed, from: nil)
+        isDragging = false
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let scroll = enclosingScrollView, let grabbed else { return }
+        let p = event.locationInWindow
+        if !isDragging {
+            guard hypot(p.x - pressed.x, p.y - pressed.y) >= 4 else { return } // an unsteady click
+            isDragging = true
+            NSCursor.closedHand.push()
+        }
+        let clip = scroll.contentView, now = convert(p, from: nil)
+        let moved = clip.bounds.offsetBy(dx: grabbed.x - now.x, dy: grabbed.y - now.y)
+        clip.scroll(to: clip.constrainBoundsRect(moved).origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
+    /// Mice cannot pinch, so the wheel zooms with ⌘ held down.
+    override func scrollWheel(with event: NSEvent) {
+        guard event.modifierFlags.contains(.command), let scroll = enclosingScrollView else { return super.scrollWheel(with: event) }
+        scroll.setMagnification(scroll.magnification * event.zoomFactor, centeredAt: convert(event.locationInWindow, from: nil))
+    }
+
     override func mouseUp(with event: NSEvent) {
+        grabbed = nil
+        if isDragging {
+            isDragging = false
+            NSCursor.pop()
+            return
+        }
         guard event.clickCount == 1 else { return }
         let p = convert(event.locationInWindow, from: nil)
         guard let page = frames.firstIndex(where: { $0.contains(p) }) else { model.pick(nil, scroll: false); return }

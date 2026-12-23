@@ -5,7 +5,7 @@
 	<key>CFBundleDevelopmentRegion</key><string>en</string>
 	<key>CFBundleLocalizations</key><array><string>en</string><string>ko</string></array>
 	<key>CFBundleExecutable</key><string>PDOViewer</string>
-	<key>CFBundleIdentifier</key><string>io.github.pdo-viewer</string>
+	<key>CFBundleIdentifier</key><string>io.github.ddingjoo.pdo-viewer</string>
 	<key>CFBundleName</key><string>PDO Viewer</string>
 	<key>CFBundleDisplayName</key><string>PDO Viewer</string>
 	<key>CFBundlePackageType</key><string>APPL</string>

@@ -2,6 +2,7 @@ import PDOGuide
 import PDOKit
 import SceneKit
 import SwiftUI
+import simd
 
 struct ModelView: NSViewRepresentable {
     @ObservedObject var model: ViewerModel
@@ -33,7 +34,7 @@ struct ModelView: NSViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(model) }
 
     func makeNSView(context: Context) -> SCNView {
-        let view = SCNView()
+        let view = ZoomingSceneView()
         view.scene = context.coordinator.content.scene
         view.pointOfView = context.coordinator.content.camera
         view.allowsCameraControl = true
@@ -64,5 +65,25 @@ struct ModelView: NSViewRepresentable {
             eye.simdWorldPosition = SIMD3<Float>(centre) - eye.simdWorldFront * Float(distance)
             view.defaultCameraController.target = SCNVector3(centre)
         }
+    }
+}
+
+extension NSEvent {
+    /// How much a turn of the wheel enlarges, as a factor.
+    var zoomFactor: Double {
+        exp(max(-0.5, min(0.5, scrollingDeltaY / (hasPreciseScrollingDeltas ? 200 : 10))))
+    }
+}
+
+/// SceneKit pushes the model up and down with the wheel and zooms only by pinching, which mice cannot do.
+final class ZoomingSceneView: SCNView {
+    override func scrollWheel(with event: NSEvent) {
+        guard !event.hasPreciseScrollingDeltas || event.modifierFlags.contains(.command), let eye = pointOfView else {
+            return super.scrollWheel(with: event)
+        }
+        let target = SIMD3<Float>(defaultCameraController.target), away = eye.simdWorldPosition - target
+        // The whole model is about 20 units across.
+        let distance = min(300, max(0.5, simd_length(away) / Float(event.zoomFactor)))
+        if simd_length(away) > 0 { eye.simdWorldPosition = target + simd_normalize(away) * distance }
     }
 }
