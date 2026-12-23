@@ -26,6 +26,7 @@ public final class PatternRenderer {
         public var emphasized: Set<Int>?
         public var selected: Int?
         public var marks: [EdgeMark] = []
+        /// Upper limit; marks on short edges are smaller so that neighbours do not overlap.
         public var markFontSize = 3.0
         public init() {}
     }
@@ -211,22 +212,24 @@ public final class PatternRenderer {
     }
 
     private func draw(_ mark: EdgeMark, _ options: Options, in ctx: CGContext) {
+        let size = min(options.markFontSize, simd_distance(mark.a, mark.b) * 0.6)
+        guard size > 0 else { return }
         ctx.setStrokeColor(mark.color.cgColor)
-        ctx.setLineWidth(options.markFontSize * 0.28)
+        ctx.setLineWidth(size * 0.28)
         ctx.move(to: mark.a.cgPoint)
         ctx.addLine(to: mark.b.cgPoint)
         ctx.strokePath()
-        let font = CTFontCreateWithName("Helvetica-Bold" as CFString, options.markFontSize, nil)
+        let font = CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)
         let line = Self.line(mark.label, font, CGColor(gray: 1, alpha: 1))
         let width = CTLineGetTypographicBounds(line, nil, nil, nil)
-        let centre = (mark.a + mark.b) / 2, h = options.markFontSize * 1.25
-        let w = max(h, width + options.markFontSize * 0.5)
+        let centre = (mark.a + mark.b) / 2, h = size * 1.25
+        let w = max(h, width + size * 0.4)
         let badge = CGRect(x: centre.x - w / 2, y: centre.y - h / 2, width: w, height: h)
         ctx.addPath(CGPath(roundedRect: badge, cornerWidth: h / 2, cornerHeight: h / 2, transform: nil))
         ctx.setFillColor(mark.color.cgColor)
         ctx.fillPath()
         draw(mark.label, font, CGColor(gray: 1, alpha: 1),
-             at: CGPoint(x: centre.x - width / 2, y: centre.y + options.markFontSize * 0.36), in: ctx)
+             at: CGPoint(x: centre.x - width / 2, y: centre.y + size * 0.36), in: ctx)
     }
 
     private func path(_ points: [SIMD2<Double>]) -> CGPath {

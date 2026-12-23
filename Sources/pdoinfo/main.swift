@@ -4,9 +4,11 @@ import PDORender
 
 var paths = Array(CommandLine.arguments.dropFirst())
 var pdfPath: String?
+var listsSteps = false
 if paths.first == "--pdf", paths.count == 3 { pdfPath = paths[1]; paths.removeFirst(2) }
+if paths.first == "--steps" { listsSteps = true; paths.removeFirst() }
 guard !paths.isEmpty, !paths[0].hasPrefix("-") else {
-    FileHandle.standardError.write(Data("usage: pdoinfo file.pdo ...\n       pdoinfo --pdf out.pdf file.pdo\n".utf8))
+    FileHandle.standardError.write(Data("usage: pdoinfo file.pdo ...\n       pdoinfo --pdf out.pdf file.pdo\n       pdoinfo --steps file.pdo ...\n".utf8))
     exit(64)
 }
 var failures: Int32 = 0
@@ -33,6 +35,14 @@ for path in paths {
             \(plan.steps.reduce(0) { $0 + $1.joins.count }) glued edges
               warnings: \(doc.warnings.isEmpty ? "none" : "\(doc.warnings)"); \(ms) ms
             """)
+        if listsSteps {
+            for (i, step) in plan.steps.enumerated() {
+                func label(_ p: Int) -> String { "\(doc.unfolding!.parts[p].name)#\(p + 1)" }
+                let others = Set(step.joins.filter { !$0.isSelfJoin }.map(\.otherPart)).sorted().map(label)
+                print("  step \(i + 1), group \(step.group + 1): \(label(step.part)), \(step.joins.count) edges",
+                      others.isEmpty ? "" : "to " + others.joined(separator: ", "))
+            }
+        }
         if let pdfPath {
             let renderer = PatternRenderer(document: doc, geometry: geometry)
             guard let pdf = PDFExporter.data(renderer: renderer, layout: layout, pages: layout.pages) else {

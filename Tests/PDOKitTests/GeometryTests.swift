@@ -116,6 +116,25 @@ private func load(_ configure: (inout PDOBuilder) -> Void = { _ in }) throws
         #expect(plan.stepOfPart.compactMap { $0 }.count == count)
     }
 
+    /// Matching numbers are the whole point: each join must label the same edge on both parts.
+    @Test func bothSidesOfAJoinCarryTheSameLabel() throws {
+        let (doc, geometry, _, plan) = try load { $0.partOfQuad = [0, 1, 2]; $0.quads = 3 }
+        for step in plan.steps {
+            let marks = AssemblyMarks.pattern(step, geometry: geometry)
+            #expect(marks.count == step.joins.count * 2)
+            for (i, join) in step.joins.enumerated() {
+                let pair = marks.filter { $0.label == AssemblyMarks.label(i) }
+                #expect(pair.count == 2)
+                #expect(pair[0].color == pair[1].color)
+                // Same length on paper, on two different parts.
+                #expect(abs(simd_distance(pair[0].a, pair[0].b) - simd_distance(pair[1].a, pair[1].b)) < 1e-9)
+                #expect(pair[0].a != pair[1].a)
+                #expect(doc.objects[join.object].faces[join.face].part == join.part)
+                #expect(doc.objects[join.object].faces[join.otherFace].part == join.otherPart)
+            }
+        }
+    }
+
     /// Two quads that share an edge and a part, but are cut apart there, close on themselves.
     @Test func cutInsideOnePartIsASelfJoin() throws {
         var (doc, _, _, _) = try load()
