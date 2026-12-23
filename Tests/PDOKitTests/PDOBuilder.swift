@@ -25,6 +25,8 @@ struct PDOBuilder {
     var faceVertexOverride: Int?
     var lineFaceOverride: Int?
     var endMarker = 9999
+    /// Designer 6 style ending: optional flag byte, another marker, view transform.
+    var transformTail: (hasFlag: Bool, Void)?
 
     private(set) var out: [UInt8] = []
 
@@ -102,7 +104,12 @@ struct PDOBuilder {
         for _ in 0..<12 { f64(1) }
         u8(0); f64(1)
         if version >= 5 { str("author"); str(comment) }
-        i32(endMarker)
+        if let tail = transformTail {
+            if tail.hasFlag { u8(1) }
+            i32(9998); for _ in 0..<9 { f64(0) }; out += [0, 0, 0, 0]
+        } else {
+            i32(endMarker)
+        }
         return Data(out)
     }
 

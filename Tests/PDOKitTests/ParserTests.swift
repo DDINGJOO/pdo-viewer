@@ -84,6 +84,14 @@ private func parse(_ configure: (inout PDOBuilder) -> Void = { _ in }) throws ->
         #expect(line.warnings == [.invalidLines(1)])
     }
 
+    @Test(arguments: [true, false])
+    func readsSettingsFollowedByATransform(hasFlag: Bool) throws {
+        let d = try parse { $0.transformTail = (hasFlag, ()) }
+        #expect(d.warnings == [])
+        #expect(d.settings.marginTop == 10)
+        #expect(d.settings.comment == "hello")
+    }
+
     @Test func damagedSettingsAreAWarning() throws {
         let d = try parse { $0.endMarker = 1 }
         #expect(d.warnings == [.unreadableSettings])

@@ -4,7 +4,9 @@ import simd
 /// Reads "version 3" PDO files: sub-versions 4 (Designer 2), 5 (Designer 3) and 6 (Designer 4 and later).
 public enum PDOParser {
     static let magic = Array("version 3\n".utf8)
-    static let endMarker = 9999
+    /// Closes the settings block. Newer writers use the second value and append a view transform,
+    /// most of them after one extra flag byte.
+    static let endMarker = 9999, endMarkerWithTransform = 9998
 
     public static func parse(_ data: Data) throws -> PDODocument {
         var reader = BinaryReader(data)
@@ -250,8 +252,12 @@ public enum PDOParser {
             s.author = try r.string()
             s.comment = try r.string()
         }
-        guard try r.i32() == endMarker else {
-            throw PDOError.corrupt(offset: r.offset - 4, reason: "end marker missing")
+        let marker = r.peekI32()
+        if marker != endMarker && marker != endMarkerWithTransform {
+            _ = try r.u8()
+            guard r.peekI32() == endMarkerWithTransform else {
+                throw PDOError.corrupt(offset: r.offset, reason: "end marker missing")
+            }
         }
         return (s, unknownPaper)
     }

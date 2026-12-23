@@ -11,7 +11,8 @@ let package = Package(
     ],
     targets: [
         .target(name: "PDOKit"),
-        .executableTarget(name: "pdoinfo", dependencies: ["PDOKit"]),
-        .testTarget(name: "PDOKitTests", dependencies: ["PDOKit"]),
+        .target(name: "PDORender", dependencies: ["PDOKit"]),
+        .executableTarget(name: "pdoinfo", dependencies: ["PDOKit", "PDORender"]),
+        .testTarget(name: "PDOKitTests", dependencies: ["PDOKit", "PDORender"]),
     ]
 )
