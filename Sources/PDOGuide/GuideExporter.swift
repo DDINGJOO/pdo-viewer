@@ -177,7 +177,10 @@ package final class GuideExporter {
         beginPage(heading, bookmark: heading)
         var top = 50.0
         if let note = plan.sections[s].requested.flatMap({ options.sections?[$0].note }) {
-            top += paragraph(note, 10.5, top, .semibold) + 6
+            var size = 10.5
+            while size > 2, height(note, size, .semibold) > 750 { size *= 0.95 } // one page
+            top += paragraph(note, size, top, .semibold) + 6
+            if top > 250 { beginPage(heading); top = 50 } // the pictures need room
         }
         if groups.count > 1 {
             // Many blocks need the whole page to stay apart.

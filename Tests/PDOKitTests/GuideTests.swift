@@ -204,6 +204,24 @@ private func flat(_ s: String?) -> String { (s ?? "").filter { !$0.isWhitespace 
         }
     }
 
+    /// Drawn pictures would hide the text below them, or the text the pictures.
+    @Test(arguments: [40, 160, 400, 900]) func longSectionNoteLeavesRoomForThePictures(words: Int) throws {
+        var o = GuideOptions()
+        o.sections = [.init(title: "A", note: (1...words).map { "word\($0)" }.joined(separator: " "), objects: ["outer", "inner", "knob"])]
+        let pdf = try manual(nested, o, korean: false)
+        let pages = (0..<pdf.pageCount).map { pdf.page(at: $0)! }
+        let first = try #require(pages.firstIndex { flat($0.string).contains("word1word2") })
+        let last = try #require(pages.firstIndex { flat($0.string).contains("word\(words)") })
+        #expect(first == last)
+        let note = pages[first].selection(for: CGRect(x: 0, y: 26, width: 595, height: 770))!.selectionsByLine()
+            .filter { flat($0.string).contains("word") }.map { $0.bounds(for: pages[first]) }
+        #expect(note.allSatisfy { $0.minY > 30 })
+        // The pulled-apart picture and its caption come below the note or on the next page.
+        let caption = try #require(pages.firstIndex { flat($0.string).contains("Pulledapart.") })
+        let line = try #require(pages[caption].selection(for: pages[caption].bounds(for: .mediaBox))!.selectionsByLine().first { flat($0.string).contains("Pulledapart.") }).bounds(for: pages[caption])
+        #expect(caption == first ? line.maxY <= note.map(\.minY).min()! + 2 && line.minY > 500 : caption == first + 1)
+    }
+
     @Test func unprintedPartsAreAnnounced() throws {
         var doc = nested
         doc.unfolding!.parts[2].bounds.x = -900
