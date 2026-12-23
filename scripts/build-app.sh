@@ -24,5 +24,5 @@ fi
 plutil -lint "$app/Contents/Info.plist" "$app"/Contents/Resources/*.lproj/*.strings > /dev/null
 codesign --force --sign "${SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"
-ditto -c -k --keepParent "$app" "dist/PDO-Viewer-$version.zip"
+ditto -c -k --norsrc --noextattr --noacl --keepParent "$app" "dist/PDO-Viewer-$version.zip"
 echo "built $app and dist/PDO-Viewer-$version.zip"
