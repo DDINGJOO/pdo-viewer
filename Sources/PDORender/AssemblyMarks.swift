@@ -19,7 +19,7 @@ public enum AssemblyMarks {
                 geometry.parts[part].segments.first {
                     $0.face == face && Set([$0.vertexA, $0.vertexB]) == Set([join.vertexA, join.vertexB])
                 }.map {
-                    EdgeMark(a: $0.a, b: $0.b, outward: outward($0, geometry.parts[part]), label: label(i), color: color(i))
+                    EdgeMark(part: part, a: $0.a, b: $0.b, outward: outward($0, geometry.parts[part]), label: label(i), color: color(i))
                 }
             }
         }

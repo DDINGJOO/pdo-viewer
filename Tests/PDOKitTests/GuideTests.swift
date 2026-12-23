@@ -40,6 +40,14 @@ private func flat(_ s: String?) -> String { (s ?? "").filter { !$0.isWhitespace 
         ])
     }
 
+    @Test func pieceThatHardlyGoesInAnyMoreIsPointedOut() {
+        let doc = Models.boxes([Box(size: SIMD3(repeating: 4)), Box()])
+        let plan = AssemblyPlan(document: doc, geometry: PatternGeometry(document: doc), sections: [[0], [1]])
+        let said = GuideText(korean: false).surroundings(of: 1, in: plan)
+        #expect(said.contains { $0.isImportant && $0.line.contains("Almost surrounded") })
+        #expect(!GuideText(korean: false).surroundings(of: 0, in: plan).contains { $0.line.contains("Almost surrounded") })
+    }
+
     @Test func separatePiecesHaveNothingToSay() {
         #expect(lines(Models.boxes([Box(), Box(centre: SIMD3(9, 0, 0))])) == [[], []])
     }
@@ -147,6 +155,53 @@ private func flat(_ s: String?) -> String { (s ?? "").filter { !$0.isWhitespace 
         let pdf = try manual(nested, o), text = flat(pdf.string)
         #expect(bookmarks(pdf) == ["전체 순서", "1. 손잡이  (1번)", "2. 묶음 2  (2–3번)", "도면 지도"])
         for s in ["제목", "알림하나", "먼저읽기", "도안집7쪽", "봉투안"] { #expect(text.contains(s), "\(s)") }
+    }
+
+    /// The box may be closed long before its last part, so its first part has to tell.
+    @Test func whatGoesInsideIsSaidBeforeTheBoxIsClosed() throws {
+        let doc = Models.boxes([Box(size: SIMD3(repeating: 4), isSplit: true), Box()])
+        let text = flat(try manual(doc).string), said = text.ranges(of: "먼저만든1번이이안에들어갑니다.닫기전에넣으세요.")
+        #expect(said.count == 2) // and once more at the end
+        #expect(try #require(said.first).upperBound < #require(text.firstRange(of: "6조각중2번째")).lowerBound)
+        #expect(try #require(said.last).lowerBound > #require(text.firstRange(of: "6조각중6번째")).lowerBound)
+    }
+
+    /// Lines of text in the left column of a page, in page coordinates from the bottom.
+    private func column(_ page: PDFPage) -> [CGRect] {
+        page.selection(for: CGRect(x: 36, y: 0, width: 126, height: 800))?.selectionsByLine().map { $0.bounds(for: page) } ?? []
+    }
+
+    /// The last part is a strip along the ends of all the others, so it is glued to every one of them.
+    @Test(arguments: [7, 11, 19, 51]) func manyInstructionsStayInTheirRow(neighbours: Int) throws {
+        let row = String((0..<neighbours).map { Character(UnicodeScalar(UInt8(66 + $0))) })
+        let doc = Models.sheet([String](repeating: row, count: neighbours + 1) + [String(repeating: "A", count: neighbours)])
+        let pdf = try manual(doc, korean: false)
+        for i in 1..<neighbours { #expect(flat(pdf.string).contains("\(i):gluetopart1-")) }
+        for n in 0..<pdf.pageCount {
+            let lines = column(pdf.page(at: n)!)
+            #expect(lines.allSatisfy { $0.minY > 28 }, "page \(n + 1)")
+            for i in lines.indices { for j in lines.indices where j > i {
+                #expect(!lines[i].insetBy(dx: 1, dy: 2).intersects(lines[j].insetBy(dx: 1, dy: 2)), "page \(n + 1)")
+            } }
+        }
+    }
+
+    /// Nothing a builder has to know may fall off the first page.
+    @Test func longCoverGoesOnOnTheNextPage() throws {
+        var o = GuideOptions(), doc = nested
+        o.title = [String](repeating: "A very long title", count: 14).joined(separator: " ")
+        o.notes = (1...30).map { "Note \($0): let the glue dry before going on, or the piece will come apart in your hands again." }
+        doc.unfolding!.parts[2].bounds.x = -900
+        let pdf = try manual(doc, o, korean: false)
+        #expect(flat(pdf.string).contains("Partsplacedoffthepaper,whicharenotprinted:1."))
+        #expect(flat(pdf.string).contains("Note30:"))
+        for n in 0..<2 {
+            let page = pdf.page(at: n)!, lines = page.selection(for: CGRect(x: 0, y: -500, width: 595, height: 1500))!.selectionsByLine().map { $0.bounds(for: page) }
+            #expect(lines.allSatisfy { $0.minY > 8 && $0.maxY < 842 }, "page \(n + 1)")
+            for i in lines.indices { for j in lines.indices where j > i {
+                #expect(!lines[i].insetBy(dx: 1, dy: 2).intersects(lines[j].insetBy(dx: 1, dy: 2)), "page \(n + 1)")
+            } }
+        }
     }
 
     @Test func unprintedPartsAreAnnounced() throws {

@@ -96,6 +96,69 @@ private func cube(_ name: String, _ x: Double, _ y: Double, _ z: Double, _ size:
         #expect(p.steps.map(\.part).sorted() == [0, 1, 2, 3])
     }
 
+    /// The six sides of a hollow cube, each made of `tiles` x `tiles` separate plates.
+    private func shell(_ tiles: Int, half: Double, at centre: SIMD3<Double> = .zero) -> [Box] {
+        let t = 2 * half / Double(tiles)
+        return (0..<6 * tiles * tiles).map { (i: Int) -> Box in
+            let axis = i % 3, u = Double(i / 6 % tiles), v = Double(i / 6 / tiles)
+            var c = SIMD3<Double>.zero, s = SIMD3<Double>(repeating: t - 0.1)
+            c[axis] = i % 6 < 3 ? half : -half
+            s[axis] = 0.1
+            c[(axis + 1) % 3] = -half + (u + 0.5) * t
+            c[(axis + 2) % 3] = -half + (v + 0.5) * t
+            return Box(name: "shell", centre: centre + c, size: s)
+        }
+    }
+
+    /// Too many blocks for one section: the sections must follow the same rule as the blocks within one.
+    @Test(arguments: [(3, 5.0), (4, 2.2)], [false, true])
+    func sectionsGoFromTheInsideOut(shell size: (tiles: Int, half: Double), coreFirstInFile: Bool) {
+        let core = (0..<27).map { (i: Int) -> Box in
+            let x = Double(i % 3) + 6, y = Double(i / 3 % 3) - 1, z = Double(i / 9) - 1
+            return cube("core", x, y, z, 1)
+        }
+        let cover = shell(size.tiles, half: size.half, at: SIMD3(7, 0, 0))
+        let doc = Models.boxes(coreFirstInFile ? core + cover : cover + core), p = plan(doc), names = order(doc)
+        #expect(p.sections.count > 2)
+        #expect(names.first == "core" && names.last == "shell")
+        #expect(p.groups.allSatisfy { !$0.isHardToReach })
+    }
+
+    /// No single plate shuts the ball in, but all of them together do.
+    @Test func piecesAreNotShutInLittleByLittle() throws {
+        let doc = Models.boxes(shell(2, half: 5) + [cube("ball", 0, 0, 0, 3)]), p = plan(doc)
+        let ball = try #require(order(doc).firstIndex(of: "ball"))
+        #expect(p.groups[ball].access >= 0.2)
+        #expect(p.groups.allSatisfy { !$0.isHardToReach })
+    }
+
+    /// The caller's order stands, but what it makes difficult is said.
+    @Test func requestedOrderThatShutsSomethingInIsReported() {
+        let doc = Models.boxes(shell(1, half: 3) + [cube("ball", 0, 0, 0, 1)]), p = plan(doc, sections: [Array(0..<6), [6]])
+        #expect(order(doc, sections: [Array(0..<6), [6]]).last == "ball")
+        #expect(p.groups.map(\.isHardToReach) == [false, false, false, false, false, false, true])
+        #expect(plan(doc).groups.allSatisfy { !$0.isHardToReach })
+    }
+
+    /// More layers than are kept for one direction.
+    @Test func manyLayersAreBuiltFromTheInside() {
+        let n = Nesting.piecesPerRay + 12
+        let sizes: [Double] = (0..<n).map { (i: Int) -> Double in Double(i * 13 % n) + 1 }
+        let boxes = sizes.map { cube("\($0)", 0, 0, 0, $0) }
+        #expect(order(Models.boxes(boxes, scale: 1)) == sizes.sorted().map { "\($0)" })
+    }
+
+    /// Neither the corners of the rod nor those of the plate are near the other one.
+    @Test func piecesRunningThroughEachOtherTouch() {
+        let plate = Box(name: "plate", size: SIMD3(100, 100, 1))
+        for (x, meets) in [(0.0, true), (90, false)] {
+            let rod = Box(name: "rod", centre: SIMD3(x, 0, 0), size: SIMD3(6, 6, 120))
+            for boxes in [[plate, rod], [rod, plate]] {
+                #expect(plan(Models.boxes(boxes, scale: 1)).groups.allSatisfy { $0.touching.isEmpty != meets })
+            }
+        }
+    }
+
     /// Flat, collapsed and single pieces have no inside, but must still appear exactly once.
     @Test func degeneratePiecesAreKept() {
         let flat = Box(name: "flat", centre: .zero, size: SIMD3(1, 0, 1)), dot = Box(name: "dot", centre: .zero, size: .zero)

@@ -42,7 +42,7 @@
 "PDO files contain no building order. This one goes from the inside to the outside, measured on the 3D model." = "PDO 파일에는 조립 순서가 없습니다. 3D 모델에서 재어 안쪽부터 바깥쪽으로 정한 순서입니다.";
 "The file does not say where this group attaches. Use its 3D position." = "이 덩어리가 붙는 자리는 파일에 없습니다. 3D 위치를 참고하세요.";
 "Return to step %lld" = "만들던 %lld단계로";
-"Your progress was kept while you looked at another part" = "다른 부품을 보는 동안에도 만들던 자리는 그대로입니다";
+"You are looking at another part. Your place is kept at step %lld." = "다른 부품을 보는 중입니다. 만들던 자리(%lld단계)는 그대로입니다.";
 "Continue from here" = "여기부터 이어서 만들기";
 "Page %@" = "%@쪽";
 "Page %@, not printed" = "%@쪽, 인쇄 안 됨";
@@ -65,3 +65,15 @@
 "%lld parts have a damaged position and are missing from the pattern." = "부품 %lld개는 위치 값이 손상되어 전개도에 없습니다.";
 "%lld faces of the 3D model are not in the pattern." = "3D 모델의 면 %lld개가 전개도에 없습니다.";
 "%lld edges have no number, because the file does not say whether to fold or glue them." = "변 %lld곳은 접는지 붙이는지 파일에서 알 수 없어 번호가 없습니다.";
+"Previous step (← key)" = "이전 단계 (← 키)";
+"Next step (→ key)" = "다음 단계 (→ 키)";
+"Zoom In" = "확대";
+"Zoom Out" = "축소";
+"Fit into the window" = "화면에 맞추기";
+"Other side" = "반대쪽에서 보기";
+"Fit Page into the Window" = "쪽을 화면에 맞추기";
+"Turn the Model Around" = "3D 모델 반대쪽에서 보기";
+"Fit Model into the Window" = "3D 모델을 화면에 맞추기";
+"Show them" = "어디 있는지 보기";
+"Goes through the parts outside the paper one by one" = "용지 밖에 있는 부품을 하나씩 보여 줍니다";
+"Hide this message until the file is opened again" = "파일을 다시 열 때까지 이 알림 숨기기";

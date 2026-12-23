@@ -34,30 +34,30 @@ Files: `Package.swift`, `Sources/PDOKit/{BinaryReader,PDODocument,PDOParser}.swi
 `Tests/PDOKitTests/{PDOBuilder,ParserTests}.swift`
 Produces: `PDOParser.parse(_ data: Data) throws -> PDODocument`, `PDOError` (`notPDO`, `unsupportedVersion(Int)`,
 `corrupt(offset:reason:)`), `PDODocument` (`version`, `lock`, `objects`, `materials`, `unfold?`, `settings`, `warnings`).
-- [ ] 테스트: V4/V5/V6 왕복, 문자 이동 키, 텍스처 압축 해제, 매 위치에서 자른 파일이 모두 오류, 잘못된 인덱스 경고, 버전 7 거부
-- [ ] 구현, 로컬 샘플 19개가 남는 바이트 0으로 끝나는지 확인, 커밋
+- [x] 테스트: V4/V5/V6 왕복, 문자 이동 키, 텍스처 압축 해제, 매 위치에서 자른 파일이 모두 오류, 잘못된 인덱스 경고, 버전 7 거부
+- [x] 구현, 로컬 샘플 19개가 남는 바이트 0으로 끝나는지 확인, 커밋
 
 ### Task 2: 전개도 그리기와 PDF
 Files: `Sources/PDOKit/PageLayout.swift`, `Sources/PDORender/{PatternRenderer,PDFExporter}.swift`, `Tests/PDORenderTests/*`
 Produces: `PageLayout(document:)` (`columns`, `rows`, `pages`), `PatternRenderer.draw(page:in:options:)`, `PDFExporter.data(for:)`
-- [ ] 테스트: 용지 크기, 1:1 배율(100mm 선 = 283.46pt), 산/골 판정, 페이지 수
-- [ ] 구현, 짝 PDF와 페이지 수·모양 비교, 커밋
+- [x] 테스트: 용지 크기, 1:1 배율(100mm 선 = 283.46pt), 산/골 판정, 페이지 수
+- [x] 구현, 짝 PDF와 페이지 수·모양 비교, 커밋
 
 ### Task 3: 조립 단계
 Files: `Sources/PDOKit/Assembly.swift`, `Tests/PDOKitTests/AssemblyTests.swift`
 Produces: `AssemblyPlan(document:)` (`groups`, `steps`), `AssemblyStep` (`part`, `groupIndex`, `joins: [Join]`),
 `Join` (`number`, `edge`, `partA`, `partB`)
-- [ ] 테스트: 모든 부품이 정확히 한 번 등장, 덩어리 안에서 첫 단계 외에는 이미 붙인 부품과 연결, 연결 0개, 끊어진 덩어리
-- [ ] 구현, 부품 2,181개 파일에서 1초 이내, 커밋
+- [x] 테스트: 모든 부품이 정확히 한 번 등장, 덩어리 안에서 첫 단계 외에는 이미 붙인 부품과 연결, 연결 0개, 끊어진 덩어리
+- [x] 구현, 부품 2,181개 파일에서 1초 이내, 커밋 (안쪽부터 쌓는 순서를 넣은 뒤로는 여는 데 약 3초)
 
 ### Task 4: 앱
 Files: `Sources/PDOViewer/*`, `Sources/PDOViewer/Resources/{ko,en}.lproj/Localizable.strings`
-- [ ] 열기(메뉴·드래그·Finder), 3D, 전개도, 양방향 선택, 조립 모드, PDF 저장, 인쇄, 경고 표시
-- [ ] 실제 파일로 실행해 화면 확인, 커밋
+- [x] 열기(메뉴·드래그·Finder), 3D, 전개도, 양방향 선택, 조립 모드, PDF 저장, 인쇄, 경고 표시
+- [x] 실제 파일로 실행해 화면 확인, 커밋
 
 ### Task 5: 배포 준비
 Files: `scripts/build-app.sh`, `README.md`, `README.en.md`, `LICENSE`, `.github/workflows/ci.yml`
-- [ ] 앱 번들(파일 연결 포함)과 zip 생성, 새로 푼 앱이 열리는지 확인, 독립 리뷰, 커밋
+- [x] 앱 번들(파일 연결 포함)과 zip 생성, 새로 푼 앱이 열리는지 확인, 독립 리뷰, 커밋
 - [ ] GitHub 공개는 계정 확인 후
 
 ### Task 6: 안쪽부터 쌓는 순서와 조립 설명서 (2026-12-23 추가)
@@ -67,4 +67,4 @@ Files: `scripts/build-app.sh`, `README.md`, `README.en.md`, `LICENSE`, `.github/
 - [x] 순서: 상자 속 상자, 뚜껑 열린 상자, 중심에 붙는 작은 덩어리, 닫히기 전에 넣을 것. 파일 순서·크기·방향이 달라도 같은 결과
 - [x] 설명서 PDF, 옵션 파일(없는 이름은 오류), 취소와 진행 표시, 앱 버튼
 - [x] 독립 리뷰(e802a4b)에서 나온 문제 수정과 테스트 추가
-- [ ] 바뀐 부분의 독립 리뷰
+- [x] 바뀐 부분의 독립 리뷰 (지적 5건과 UX 지적을 고치고 다시 확인)

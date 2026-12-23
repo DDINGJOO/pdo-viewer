@@ -17,11 +17,13 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !model.pattern.warnings.isEmpty { WarningBar(warnings: model.pattern.warnings) }
+            if !model.pattern.warnings.isEmpty, !model.hidesWarnings { WarningBar(model: model) }
             HSplitView {
                 ModelView(model: model).frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
+                    .overlay(alignment: .topTrailing) { ViewButtons(canTurn: true, perform: model.onModel) }
                 if hasPattern {
                     PatternView(model: model).frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
+                        .overlay(alignment: .topTrailing) { ViewButtons(canTurn: false, perform: model.onPattern) }
                 }
             }
             Divider()
@@ -40,15 +42,18 @@ struct ContentView: View {
                 .disabled(model.steps.isEmpty)
             }
             ToolbarItemGroup {
-                Button { model.exportPDF(suggestedName: title) } label: { Label("Save as PDF", systemImage: "arrow.down.doc") }
-                    .help("Save the pattern as a life-size PDF")
-                    .disabled(model.printablePages.isEmpty)
-                Button { model.exportManual(suggestedName: title) } label: { Label("Save assembly manual", systemImage: "book") }
-                    .help("Save a step-by-step assembly manual as PDF")
-                    .disabled(model.steps.isEmpty || model.manual != nil)
-                Button { model.printPattern() } label: { Label("Print", systemImage: "printer") }
-                    .help("Print the pattern at life size")
-                    .disabled(model.printablePages.isEmpty)
+                Group {
+                    Button { model.exportPDF(suggestedName: title) } label: { Label("Save as PDF", systemImage: "arrow.down.doc") }
+                        .help("Save the pattern as a life-size PDF")
+                        .disabled(model.printablePages.isEmpty)
+                    Button { model.exportManual(suggestedName: title) } label: { Label("Save assembly manual", systemImage: "book") }
+                        .help("Save a step-by-step assembly manual as PDF")
+                        .disabled(model.steps.isEmpty || model.isWritingManual)
+                    Button { model.printPattern() } label: { Label("Print", systemImage: "printer") }
+                        .help("Print the pattern at life size")
+                        .disabled(model.printablePages.isEmpty)
+                }
+                .labelStyle(.titleAndIcon)
             }
         }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
@@ -79,7 +84,9 @@ private struct InfoBar: View {
             } else {
                 Text("Parts: \(d.unfolding?.parts.count ?? 0), pages: \(model.pattern.layout.pages.count)")
                 if !d.settings.author.isEmpty { Text(d.settings.author).lineLimit(1) }
-                if !d.settings.comment.isEmpty { Text(d.settings.comment).lineLimit(1).help(d.settings.comment) }
+                if !d.settings.comment.isEmpty {
+                    Text(d.settings.comment.split(whereSeparator: \.isNewline).joined(separator: "  ·  ")).lineLimit(1).help(d.settings.comment)
+                }
             }
             Spacer()
             if d.isEditLocked {
@@ -130,14 +137,43 @@ private struct ManualBar: View {
     }
 }
 
-private struct WarningBar: View {
-    let warnings: [PDOWarning]
+/// Zooming without a trackpad or a shortcut.
+private struct ViewButtons: View {
+    let canTurn: Bool
+    let perform: (ViewerModel.ViewAction) -> Void
 
     var body: some View {
-        Label {
-            Text(warnings.map(\.message).joined(separator: "  ·  ")).lineLimit(3).textSelection(.enabled)
-        } icon: {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+        HStack(spacing: 10) {
+            if canTurn { button("Other side", "arrow.triangle.2.circlepath", .turnAround) }
+            button("Fit into the window", "arrow.up.left.and.down.right.magnifyingglass", .fit)
+            button("Zoom Out", "minus.magnifyingglass", .zoom(1 / ViewerModel.zoomStep))
+            button("Zoom In", "plus.magnifyingglass", .zoom(ViewerModel.zoomStep))
+        }
+        .buttonStyle(.borderless).padding(.horizontal, 8).padding(.vertical, 5)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 7)).padding(8)
+    }
+
+    private func button(_ name: LocalizedStringKey, _ symbol: String, _ action: ViewerModel.ViewAction) -> some View {
+        Button { perform(action) } label: { Label(name, systemImage: symbol).labelStyle(.iconOnly) }.help(name)
+    }
+}
+
+private struct WarningBar: View {
+    @ObservedObject var model: ViewerModel
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Label {
+                Text(model.pattern.warnings.map(\.message).joined(separator: "  ·  ")).lineLimit(3).textSelection(.enabled)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            if !model.unprinted.isEmpty {
+                Button("Show them") { model.revealUnprinted() }.help("Goes through the parts outside the paper one by one")
+            }
+            Spacer(minLength: 0)
+            Button { model.hidesWarnings = true } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+                .help("Hide this message until the file is opened again").accessibilityLabel("Hide this message until the file is opened again")
         }
         .font(.callout).padding(8).frame(maxWidth: .infinity, alignment: .leading).background(.orange.opacity(0.12))
     }
@@ -172,28 +208,35 @@ struct AssemblyBar: View {
         if let step = model.step {
             let plan = model.pattern.plan, group = plan.groups[step.group].steps
             VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    Button { model.goToGroup(offset: -1) } label: { Image(systemName: "backward.end.fill") }
-                        .help("Previous group").accessibilityLabel("Previous group")
-                    Button { model.advance(by: -1) } label: { Label("Back", systemImage: "chevron.left") }
-                        .keyboardShortcut(.leftArrow, modifiers: []).disabled(model.stepIndex == 0)
-                    Button { model.advance(by: 1) } label: { Label("Next", systemImage: "chevron.right") }
-                        .keyboardShortcut(.rightArrow, modifiers: []).buttonStyle(.borderedProminent)
-                        .disabled(model.stepIndex + 1 >= plan.steps.count)
-                    Button { model.goToGroup(offset: 1) } label: { Image(systemName: "forward.end.fill") }
-                        .help("Next group").accessibilityLabel("Next group")
-                    Text("Step \(model.stepIndex + 1) of \(plan.steps.count)").bold().monospacedDigit()
-                    Text("Group \(step.group + 1) of \(plan.groups.count), part \(model.stepIndex - group.lowerBound + 1) of \(group.count)")
-                        .foregroundStyle(.secondary).monospacedDigit()
-                    if model.position.isLookingAround {
+                if model.position.isLookingAround {
+                    HStack(spacing: 10) {
+                        Text("You are looking at another part. Your place is kept at step \(model.position.reached + 1).")
                         Button("Return to step \(model.position.reached + 1)") { model.look(at: model.position.reached) }
-                            .help("Your progress was kept while you looked at another part")
                         Button("Continue from here") { model.continueFromHere() }
                     }
+                    .font(.callout)
+                }
+                HStack(spacing: 10) {
+                    Button { model.goToGroup(offset: -1) } label: { Image(systemName: "backward.end.fill") }
+                        .help("Previous group").accessibilityLabel("Previous group").disabled(model.stepIndex == 0)
+                    Button { model.advance(by: -1) } label: { Label("Back", systemImage: "chevron.left") }
+                        .keyboardShortcut(.leftArrow, modifiers: []).help("Previous step (← key)").disabled(model.stepIndex == 0)
+                    Button { model.advance(by: 1) } label: { Label("Next", systemImage: "chevron.right") }
+                        .keyboardShortcut(.rightArrow, modifiers: []).buttonStyle(.borderedProminent).help("Next step (→ key)")
+                        .disabled(model.stepIndex + 1 >= plan.steps.count)
+                    Button { model.goToGroup(offset: 1) } label: { Image(systemName: "forward.end.fill") }
+                        .help("Next group").accessibilityLabel("Next group").disabled(step.group + 1 >= plan.groups.count)
+                    Text("Step \(model.stepIndex + 1) of \(plan.steps.count)").bold().monospacedDigit()
+                    Text("Group \(step.group + 1) of \(plan.groups.count), part \(model.stepIndex - group.lowerBound + 1) of \(group.count)")
+                        .foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                     Spacer()
-                    Toggle("Show whole model", isOn: $model.showsWholeModel)
+                    Toggle("Show whole model", isOn: $model.showsWholeModel).fixedSize()
                         .help("See where this group belongs on the finished model")
-                    Label("Suggested order", systemImage: "info.circle").foregroundStyle(.secondary)
+                    ViewThatFits(in: .horizontal) {
+                        Label("Suggested order", systemImage: "info.circle").lineLimit(1).fixedSize()
+                        Image(systemName: "info.circle").accessibilityLabel("Suggested order")
+                    }
+                    .foregroundStyle(.secondary)
                         .help("PDO files contain no building order. This one goes from the inside to the outside, measured on the 3D model.")
                 }
                 HStack(spacing: 10) {
@@ -230,7 +273,7 @@ struct AssemblyBar: View {
     private func instructions(_ step: AssemblyStep) -> some View {
         let numbered = Array(step.joins.enumerated())
         let others = Dictionary(grouping: numbered.filter { !$0.element.isSelfJoin }, by: { $0.element.otherPart })
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal) {
             HStack(spacing: 12) {
                 ForEach(others.keys.sorted(), id: \.self) { part in
                     Button { model.reveal(part) } label: {
@@ -283,5 +326,21 @@ struct PaperCommands: View {
             .disabled(focus?.model.steps.isEmpty ?? true)
         Divider()
         Button("Print…") { focus?.model.printPattern() }.keyboardShortcut("p").disabled(focus?.model.printablePages.isEmpty ?? true)
+    }
+}
+
+struct ViewCommands: View {
+    @FocusedValue(\.viewer) private var focus
+    var body: some View {
+        Group {
+            Button("Zoom In") { focus?.model.onPattern(.zoom(ViewerModel.zoomStep)) }.keyboardShortcut("+")
+            Button("Zoom Out") { focus?.model.onPattern(.zoom(1 / ViewerModel.zoomStep)) }.keyboardShortcut("-")
+            Button("Fit Page into the Window") { focus?.model.onPattern(.fit) }.keyboardShortcut("0")
+            Divider()
+            Button("Turn the Model Around") { focus?.model.onModel(.turnAround) }
+            Button("Fit Model into the Window") { focus?.model.onModel(.fit) }
+        }
+        .disabled(focus == nil)
+        Divider()
     }
 }

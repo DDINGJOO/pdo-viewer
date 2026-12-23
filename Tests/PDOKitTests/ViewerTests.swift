@@ -124,6 +124,73 @@ import Testing
         #expect(eye.simdPosition.z <= 301)
     }
 
+    /// Blocks can be far smaller than the model, and pinching can go closer than the wheel.
+    @Test func wheelNeverMovesTheOtherWay() throws {
+        let view = ZoomingSceneView(frame: NSRect(x: 0, y: 0, width: 100, height: 100)), eye = SCNNode()
+        view.scene = SCNScene()
+        view.scene!.rootNode.addChildNode(eye)
+        view.pointOfView = eye
+        eye.camera = SCNCamera()
+        view.defaultCameraController.target = SCNVector3Zero
+        for (fitting, start) in [(0.18, 0.18), (30, 0.1), (30, 5000), (3000, 3000)] as [(Float, Float)] {
+            view.fittingDistance = fitting
+            eye.simdPosition = SIMD3(0, 0, start)
+            view.scrollWheel(with: try wheel(3, []))
+            #expect(start == 0.1 ? eye.simdPosition.z == start : eye.simdPosition.z < start)
+            eye.simdPosition = SIMD3(0, 0, start)
+            view.scrollWheel(with: try wheel(-3, []))
+            #expect(start == 5000 ? eye.simdPosition.z == start : eye.simdPosition.z > start)
+        }
+    }
+
+    @Test func slowlyTurnedWheelStillZooms() throws {
+        let e = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 1, wheel2: 0, wheel3: 0))
+        for delta in [0.1, -0.1] {
+            e.setDoubleValueField(.scrollWheelEventFixedPtDeltaAxis1, value: delta)
+            let slow = try #require(NSEvent(cgEvent: e))
+            #expect(abs(slow.scrollingDeltaY - delta) < 0.01)
+            #expect(delta > 0 ? slow.zoomFactor > 1.09 : slow.zoomFactor < 0.92)
+        }
+    }
+
+    @Test func otherSideIsRemembered() throws {
+        let p = try pattern(), model = ViewerModel(p), eye = SCNNode()
+        eye.simdPosition = SIMD3(1, 5, 10)
+        eye.simdLook(at: SIMD3(1, 2, 3))
+        let height = eye.simdWorldFront.y
+        ZoomingSceneView.turnAround(eye, about: SIMD3(1, 2, 3))
+        #expect(simd_distance(eye.simdPosition, SIMD3(1, 5, -4)) < 1e-4)
+        #expect(eye.simdWorldFront.z > 0 && abs(eye.simdWorldFront.y - height) < 1e-5)
+        model.onModel(.turnAround)
+        #expect(ViewerModel(p).isTurned)
+        model.onModel(.fit)
+        #expect(ViewerModel(p).isTurned)
+        model.onModel(.turnAround)
+        #expect(!ViewerModel(p).isTurned)
+    }
+
+    @Test func buttonsZoomThePattern() throws {
+        let (_, scroll, canvas) = patternWindow(ViewerModel(try pattern()))
+        let middle = CGPoint(x: scroll.contentView.bounds.midX, y: scroll.contentView.bounds.midY)
+        canvas.perform(.zoom(1.5))
+        #expect(abs(scroll.magnification - 3) < 0.01)
+        #expect(abs(scroll.contentView.bounds.midX - middle.x) < 1 && abs(scroll.contentView.bounds.midY - middle.y) < 1)
+        canvas.perform(.fit)
+        #expect(scroll.contentView.bounds.height >= canvas.frame.height - 48) // all of the only page
+        #expect(scroll.magnification < 1)
+    }
+
+    @Test func partsBesideThePaperAreShownOneByOne() throws {
+        var doc = Models.boxes([Models.Box(), Models.Box(), Models.Box()])
+        for i in [0, 2] { doc.unfolding!.parts[i].bounds.x = -900 }
+        let model = ViewerModel(try LoadedPattern(doc, id: UUID().uuidString))
+        #expect(model.unprinted == [0, 2])
+        var shown: [Int?] = []
+        for _ in 0..<3 { model.revealUnprinted(); shown.append(model.focusRequest?.part) }
+        #expect(shown == [0, 2, 0])
+        #expect(ViewerModel(try pattern()).unprinted == [])
+    }
+
     @Test func wheelZoomsOnlyWithCommand() throws {
         let (_, scroll, canvas) = patternWindow(ViewerModel(try pattern()))
         canvas.scrollWheel(with: try wheel(3, .maskCommand))
@@ -142,6 +209,7 @@ import Testing
         let model = ViewerModel(try pattern())
         try await model.writeManual(title: "x", to: url)
         #expect(model.manual == .saved(url))
+        try FileManager.default.removeItem(at: url)
         try await model.writeManual(title: "x", to: url) // more than once per window
         #expect(PDFDocument(url: url)!.pageCount > 3)
         model.dismissManual()
@@ -153,10 +221,11 @@ import Testing
         defer { try? FileManager.default.removeItem(at: url) }
         try Data("old".utf8).write(to: url)
         let model = ViewerModel(try LoadedPattern(Models.sheet([String](repeating: "ABCDEFGHIJKLMNOPQRSTUVWXYZ", count: 3)), id: "x"))
-        let work = Task { try await model.writeManual(title: "x", to: url) }
-        while model.manual == nil { await Task.yield() }
-        model.cancelManual()
-        try await work.value
+        var wasWriting = false
+        let watch = model.$manual.sink { if case .writing = $0 { wasWriting = true; model.cancelManual() } } // at once
+        defer { watch.cancel() }
+        try await model.writeManual(title: "x", to: url)
+        #expect(wasWriting)
         #expect(model.manual == nil)
         #expect(try Data(contentsOf: url) == Data("old".utf8))
     }

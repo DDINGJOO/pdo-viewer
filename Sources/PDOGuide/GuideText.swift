@@ -19,7 +19,7 @@ package struct GuideText: Sendable {
         isKorean ? [
             "번호 하나가 덩어리 하나입니다. 번호 순서대로 만들면 안쪽부터 바깥쪽으로 쌓입니다.",
             "왼쪽 그림은 오릴 조각, 가운데는 완성된 덩어리, 오른쪽은 들어갈 자리입니다.",
-            "같은 색, 같은 숫자끼리 풀로 붙입니다. 숫자는 덩어리마다 1부터 다시 시작합니다.",
+            "같은 색, 같은 숫자끼리 풀로 붙입니다. 숫자는 조각마다 1부터 다시 시작합니다.",
             "\(name(highlight))이 지금 만드는 것입니다. 흐린 회색은 아직 만들지 않은 것입니다.",
             "뒤쪽의 「도면 지도」에서 어느 조각이 몇 번인지 찾을 수 있습니다. 자르기 전에 조각 뒷면에 번호를 적어 두면 편합니다.",
         ] : [
@@ -68,6 +68,7 @@ package struct GuideText: Sendable {
     func willInsert(_ n: [Int]) -> String { t("나중에 \(list(n))번의 일부가 여기에 끼워집니다.", "Part of \(list(n)) will go into this later.") }
     func goesInside(_ n: [Int]) -> String { t("\(list(n))번 안으로 들어갑니다.", "Goes inside \(list(n)).") }
     func pokesInto(_ n: [Int]) -> String { t("일부가 \(list(n))번 안으로 끼워집니다.", "Partly goes into \(list(n)).") }
+    var hardToReach: String { t("앞에서 만든 것들에 거의 둘러싸인 자리입니다. 풀칠하기 전에 들어가는지 맞춰 보세요.", "Almost surrounded by what is already built. Check that it goes in before gluing.") }
     func meets(_ n: [Int]) -> String { t("이미 만든 \(list(n))번과 맞닿습니다.", "Meets \(list(n)).") }
     /// Share of a block's surface from which it counts as being inside another, or as pushed into it.
     private static let inside = 0.6, inserted = 0.15
@@ -88,6 +89,7 @@ package struct GuideText: Sendable {
             if !built.isEmpty { lines.append((before(numbers(built)), true)) }
             if !later.isEmpty { lines.append((after(numbers(later)), groups == full)) }
         }
+        if group.isHardToReach { lines.append((hardToReach, true)) }
         let into = group.sitsIn.filter { $0.value >= Self.inserted && deeper(g, $0.key) }
         let deep = into.filter { $0.value >= Self.inside }.map(\.key), shallow = into.filter { $0.value < Self.inside }.map(\.key)
         if !deep.isEmpty { lines.append((goesInside(numbers(deep)), false)) }

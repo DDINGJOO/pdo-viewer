@@ -17,6 +17,7 @@ struct PDOViewerApp: App {
         }
         .commands {
             CommandGroup(replacing: .printItem) { PaperCommands() }
+            CommandGroup(before: .toolbar) { ViewCommands() }
         }
     }
 }

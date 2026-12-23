@@ -8,7 +8,7 @@ struct PatternView: NSViewRepresentable {
     @ObservedObject var model: ViewerModel
 
     func makeCoordinator() -> Coordinator { Coordinator() }
-    final class Coordinator { var servedFocus = 0 }
+    final class Coordinator { var servedFocus = 0, servedAction = 0 }
 
     func makeNSView(context: Context) -> NSScrollView { Self.scrollView(model) }
 
@@ -37,6 +37,10 @@ struct PatternView: NSViewRepresentable {
         if let request = model.focusRequest, request.serial != context.coordinator.servedFocus {
             context.coordinator.servedFocus = request.serial
             DispatchQueue.main.async { canvas.reveal(request.part) }
+        }
+        if let action = model.patternAction, action.serial != context.coordinator.servedAction {
+            context.coordinator.servedAction = action.serial
+            canvas.perform(action.kind)
         }
     }
 }
@@ -148,7 +152,7 @@ final class PatternCanvas: NSView {
     override func mouseDown(with event: NSEvent) {
         pressed = event.locationInWindow
         grabbed = convert(pressed, from: nil)
-        isDragging = false
+        endDrag() // the last release may have been missed, for example during a system dialog
     }
 
     override func mouseDragged(with event: NSEvent) {
@@ -165,6 +169,14 @@ final class PatternCanvas: NSView {
         scroll.reflectScrolledClipView(clip)
     }
 
+    @discardableResult
+    private func endDrag() -> Bool {
+        guard isDragging else { return false }
+        isDragging = false
+        NSCursor.pop()
+        return true
+    }
+
     /// Mice cannot pinch, so the wheel zooms with ⌘ held down.
     override func scrollWheel(with event: NSEvent) {
         guard event.modifierFlags.contains(.command), let scroll = enclosingScrollView else { return super.scrollWheel(with: event) }
@@ -173,11 +185,7 @@ final class PatternCanvas: NSView {
 
     override func mouseUp(with event: NSEvent) {
         grabbed = nil
-        if isDragging {
-            isDragging = false
-            NSCursor.pop()
-            return
-        }
+        if endDrag() { return }
         guard event.clickCount == 1 else { return }
         let p = convert(event.locationInWindow, from: nil)
         guard let page = frames.firstIndex(where: { $0.contains(p) }) else { model.pick(nil, scroll: false); return }
@@ -201,9 +209,19 @@ final class PatternCanvas: NSView {
         return inside
     }
 
-    func showFirstPage() {
-        guard let first = frames.first else { return }
-        enclosingScrollView?.magnify(toFit: first.insetBy(dx: -16, dy: -16))
+    func showFirstPage() { if let first = frames.first { fit(first) } }
+    private func fit(_ page: CGRect) { enclosingScrollView?.magnify(toFit: page.insetBy(dx: -16, dy: -16)) }
+
+    func perform(_ action: ViewerModel.ViewAction) {
+        guard let scroll = enclosingScrollView else { return }
+        let middle = CGPoint(x: scroll.contentView.bounds.midX, y: scroll.contentView.bounds.midY)
+        switch action {
+        case .zoom(let factor): scroll.setMagnification(scroll.magnification * factor, centeredAt: middle)
+        case .fit:
+            func distance(_ page: CGRect) -> CGFloat { hypot(page.midX - middle.x, page.midY - middle.y) }
+            if let page = frames.min(by: { distance($0) < distance($1) }) { fit(page) }
+        case .turnAround: break // paper has no other side here
+        }
     }
 
     func reveal(_ part: Int) {

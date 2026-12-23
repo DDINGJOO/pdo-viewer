@@ -93,7 +93,9 @@ package final class GuideExporter {
 
     private func cover() {
         beginPage(nil)
-        let top = 40 + min(68, paragraph(title, 26, 40, .bold)) + 4
+        var size = 26.0
+        while size > 10, height(title, size, .bold) > 68 { size -= 1 } // two lines
+        let top = 40 + paragraph(title, size, 40, .bold) + 4
         write(text.subtitle, 15, .medium, CGRect(x: Self.margin, y: top, width: width, height: 20), Self.accent)
         let printed = pattern.layout.pages.filter { !$0.isOffSheet }.count
         write(text.counts(sections: plan.sections.count, blocks: plan.groups.count, parts: plan.steps.count, sheets: printed),
@@ -103,10 +105,14 @@ package final class GuideExporter {
         write(text.howToRead, 12, .bold, CGRect(x: Self.margin, y: y, width: width, height: 16)); y += 19
         for (i, s) in text.howTo(camera.model.highlight).enumerated() { y += paragraph("\(i + 1).  \(s)", 9.5, y) + 3 }
         y = legend(y + 2)
-        for note in options.notes ?? [] { y += paragraph("•  \(note)", 9.5, y, .semibold) + 3 }
+        func add(_ s: String, _ size: Double, _ weight: NSFont.Weight, _ color: NSColor, gap: Double) {
+            if y + height(s, size, weight) > 812 { beginPage(title); y = 50 }
+            y += paragraph(s, size, y, weight, color) + gap
+        }
+        for note in options.notes ?? [] { add("•  \(note)", 9.5, .semibold, .black, gap: 3) }
         y += 4
-        y += paragraph(text.disclaimer, 8.5, y, .regular, Self.grey) + 6
-        for line in text.warnings(pattern.warnings) { y += paragraph("•  \(line)", 8.5, y, .semibold, .systemRed) + 2 }
+        add(text.disclaimer, 8.5, .regular, Self.grey, gap: 6)
+        for line in text.warnings(pattern.warnings) { add("•  \(line)", 8.5, .semibold, .systemRed, gap: 2) }
     }
 
     private func legend(_ y: Double) -> Double {
@@ -194,16 +200,23 @@ package final class GuideExporter {
         }
 
         usualView = nil
-        let rowHeight = 190.0, perPage = 4
+        let perPage = 4
         var row = perPage
         var placed = Set<Int>()
         for g in groups {
             for i in plan.groups[g].steps {
                 autoreleasepool {
-                    if row == perPage { beginPage(heading); row = 0 }
-                    step(i, group: g, placed: placed, section: mine,
-                         CGRect(x: Self.margin, y: 48 + Double(row) * rowHeight, width: width, height: rowHeight - 6))
-                    row += 1
+                    // A part with much to say gets the space of several rows, at most a whole page.
+                    var words = words(i), rows = Self.rows(for: height(words))
+                    while rows > perPage, words[0].size > 2 {
+                        for n in words.indices { words[n].size *= 0.95 }
+                        rows = Self.rows(for: height(words))
+                    }
+                    rows = min(rows, perPage)
+                    if row + rows > perPage { beginPage(heading); row = 0 }
+                    step(i, words, placed: placed, section: mine, CGRect(
+                        x: Self.margin, y: 48 + Double(row) * Self.rowHeight, width: width, height: Double(rows) * Self.rowHeight - 6))
+                    row += rows
                 }
                 try progress(Double(i + 1))
             }
@@ -258,20 +271,38 @@ package final class GuideExporter {
         return p
     }
 
-    /// One row of the manual: paper part, finished block so far, and its place in the section.
-    private func step(_ i: Int, group g: Int, placed: Set<Int>, section mine: Set<Int>, _ r: CGRect) {
-        let step = plan.steps[i], group = plan.groups[g], isLast = i == group.steps.upperBound - 1
-        let index = i - group.steps.lowerBound
-        frame(r)
-        // Words
-        let column = CGRect(x: r.minX + 8, y: r.minY + 6, width: 118, height: r.height - 12)
-        let title = group.steps.count > 1 ? "\(g + 1)-\(index + 1)" : "\(g + 1)"
-        write(title, 24, .bold, CGRect(x: column.minX, y: column.minY, width: column.width, height: 29), Self.accent)
-        var y = column.minY + 31
-        func add(_ s: String, _ weight: NSFont.Weight = .regular, _ color: NSColor = .black, size: Double = 8.5) {
-            y += paragraph(s, size, y, weight, color, x: column.minX, width: column.width) + 3
+    private static let rowHeight = 190.0, wordsWidth = 118.0, wordsTop = 37.0
+    private static func rows(for height: Double) -> Int { Int(((wordsTop + height + 12) / rowHeight).rounded(.up)) }
+
+    private struct Words {
+        var text: String, weight = NSFont.Weight.regular, color = NSColor.black, size = 8.5
+        var gap: Double { 0.35 * size }
+    }
+    private func height(_ words: [Words]) -> Double {
+        words.reduce(0) { $0 + height($1.text, $1.size, $1.weight, width: Self.wordsWidth) + $1.gap }
+    }
+
+    /// Everything written beside the pictures of a step.
+    private func words(_ i: Int) -> [Words] {
+        let step = plan.steps[i], group = plan.groups[step.group].steps
+        var words = [Words(text: sheet(step.part), weight: .semibold),
+                     Words(text: pattern.partName(step.part), color: Self.grey, size: 7.5)]
+        if group.count > 1 { words.insert(Words(text: text.part(i - group.lowerBound + 1, of: group.count), weight: .semibold), at: 0) }
+        words += instructions(step).map { Words(text: $0) }
+        // What has to be done before the block is closed must be read before its first part is glued.
+        for (line, important) in text.surroundings(of: step.group, in: plan) where i == group.upperBound - 1 || (important && i == group.lowerBound) {
+            words.append(Words(text: line, weight: important ? .bold : .regular, color: important ? .systemRed : .black))
         }
-        if group.steps.count > 1 { add(text.part(index + 1, of: group.steps.count), .semibold) }
+        return words
+    }
+
+    /// One row of the manual: paper part, finished block so far, and its place in the section.
+    private func step(_ i: Int, _ words: [Words], placed: Set<Int>, section mine: Set<Int>, _ r: CGRect) {
+        let step = plan.steps[i], g = step.group, group = plan.groups[g]
+        frame(r)
+        let column = CGRect(x: r.minX + 8, y: r.minY + 6, width: Self.wordsWidth, height: r.height - 12)
+        let title = group.steps.count > 1 ? "\(g + 1)-\(i - group.steps.lowerBound + 1)" : "\(g + 1)"
+        write(title, 24, .bold, CGRect(x: column.minX, y: column.minY, width: column.width, height: 29), Self.accent)
         if let color = paperColor(step.part) {
             ctx.setFillColor(color.cgColor)
             ctx.setStrokeColor(CGColor(gray: 0.5, alpha: 1))
@@ -279,10 +310,8 @@ package final class GuideExporter {
             ctx.addRect(CGRect(x: column.maxX - 12, y: column.minY + 10, width: 11, height: 11))
             ctx.drawPath(using: .fillStroke)
         }
-        add(sheet(step.part), .semibold)
-        add(pattern.partName(step.part), .regular, Self.grey, size: 7.5)
-        for line in instructions(step) { add(line) }
-        if isLast { for (line, important) in text.surroundings(of: g, in: plan) { add(line, important ? .bold : .regular, important ? .systemRed : .black) } }
+        var y = r.minY + Self.wordsTop
+        for w in words { y += paragraph(w.text, w.size, y, w.weight, w.color, x: column.minX, width: column.width) + w.gap }
 
         // Pictures
         let shares = [0, 0.34, 0.64, 1.0], w = r.width - 134, h = r.height - 8
@@ -369,10 +398,7 @@ package final class GuideExporter {
         var o = PatternRenderer.Options()
         o.lineWidth = 0.5 / k
         o.only = [step.part]
-        o.marks = AssemblyMarks.pattern(step, geometry: pattern.geometry).filter { mark in
-            let m = (mark.a + mark.b) / 2
-            return m.x >= b.x - 0.01 && m.x <= b.maxX + 0.01 && m.y >= b.y - 0.01 && m.y <= b.maxY + 0.01
-        }
+        o.marks = AssemblyMarks.pattern(step, geometry: pattern.geometry).filter { $0.part == step.part }
         o.markFontSize = 7 / k
         o.dashScale = 2.6 / k
         o.markTurn = turned ? -.pi / 2 : 0
@@ -480,12 +506,17 @@ package final class GuideExporter {
         (s as NSString).draw(with: r, options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine], attributes: attributes(size, weight, color, alignment))
     }
 
+    private func height(_ s: String, _ size: Double, _ weight: NSFont.Weight, width w: Double? = nil) -> Double {
+        (s as NSString).boundingRect(with: CGSize(width: w ?? width, height: .greatestFiniteMagnitude), options: .usesLineFragmentOrigin,
+                                     attributes: attributes(size, weight, .black, .left)).height.rounded(.up)
+    }
+
     /// Writes wrapped text and returns its height.
     private func paragraph(_ s: String, _ size: Double, _ y: Double, _ weight: NSFont.Weight = .regular, _ color: NSColor = .black,
                            x: Double = margin, width w: Double? = nil) -> Double {
-        let a = attributes(size, weight, color, .left), w = w ?? width
-        let h = (s as NSString).boundingRect(with: CGSize(width: w, height: 1000), options: .usesLineFragmentOrigin, attributes: a).height.rounded(.up)
-        (s as NSString).draw(with: CGRect(x: x, y: y, width: w, height: h), options: .usesLineFragmentOrigin, attributes: a)
+        let h = height(s, size, weight, width: w)
+        (s as NSString).draw(with: CGRect(x: x, y: y, width: w ?? width, height: h), options: .usesLineFragmentOrigin,
+                             attributes: attributes(size, weight, color, .left))
         return h
     }
 

@@ -17,6 +17,7 @@ final class ViewerModel: ObservableObject {
         }
     }
     @Published var selected: Int?
+    @Published var hidesWarnings = false
     @Published private(set) var position: BuildPosition {
         didSet {
             if position.shown != oldValue.shown { focus() }
@@ -33,6 +34,15 @@ final class ViewerModel: ObservableObject {
     /// Part the pattern view should scroll to; the counter makes repeated requests distinct.
     @Published private(set) var focusRequest: (part: Int, serial: Int)?
 
+    /// What the buttons and menu entries for the two views do.
+    enum ViewAction: Equatable { case zoom(Double), fit, turnAround }
+    static let zoomStep = 1.3
+    @Published private(set) var modelAction: (kind: ViewAction, serial: Int)?
+    @Published private(set) var patternAction: (kind: ViewAction, serial: Int)?
+    /// Whether the model was last looked at from the other side. Files do not say where the front is, so
+    /// this is remembered once somebody has found it.
+    private(set) var isTurned: Bool
+
     enum Manual: Equatable { case writing(Double), saved(URL) }
     @Published private(set) var manual: Manual?
     private var manualWork: Task<Data, Error>?
@@ -45,6 +55,7 @@ final class ViewerModel: ObservableObject {
         // Reopening a half-built model continues where the builder stopped.
         let assembling = UserDefaults.standard.bool(forKey: "assembling." + pattern.id) && !pattern.plan.steps.isEmpty
         _mode = Published(initialValue: assembling ? .assemble : .browse)
+        isTurned = UserDefaults.standard.bool(forKey: "turned." + pattern.id)
         let part = UserDefaults.standard.object(forKey: Self.reachedKey(pattern)) as? Int
         let reached = part.flatMap { pattern.plan.stepOfPart.indices.contains($0) ? pattern.plan.stepOfPart[$0] : nil } ?? 0
         _position = Published(initialValue: BuildPosition(reached: reached, of: pattern.plan.steps.count))
@@ -80,6 +91,29 @@ final class ViewerModel: ObservableObject {
             if scroll, let part { reveal(part) }
         }
     }
+
+    func onModel(_ action: ViewAction) {
+        modelAction = (action, (modelAction?.serial ?? 0) + 1)
+        guard action == .turnAround else { return }
+        isTurned.toggle()
+        UserDefaults.standard.set(isTurned, forKey: "turned." + pattern.id)
+    }
+    func onPattern(_ action: ViewAction) { patternAction = (action, (patternAction?.serial ?? 0) + 1) }
+
+    /// Parts that are drawn beside the paper.
+    var unprinted: [Int] {
+        pattern.layout.pageOfPart.indices.filter { pattern.layout.pageOfPart[$0] != nil && !pattern.isPrinted($0) }
+    }
+    /// Shows the next one with every call.
+    func revealUnprinted() {
+        let parts = unprinted
+        guard !parts.isEmpty else { return }
+        let part = parts.first { $0 > lastUnprinted } ?? parts[0]
+        lastUnprinted = part
+        if mode == .browse { selected = part }
+        reveal(part)
+    }
+    private var lastUnprinted = -1
 
     func reveal(_ part: Int) { focusRequest = (part, (focusRequest?.serial ?? 0) + 1) }
 
@@ -149,6 +183,7 @@ final class ViewerModel: ObservableObject {
     }
 
     func cancelManual() { manualWork?.cancel() }
+    var isWritingManual: Bool { if case .writing = manual { true } else { false } }
     func dismissManual() { if case .saved = manual { manual = nil } }
 
     func printPattern() {

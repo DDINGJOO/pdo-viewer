@@ -23,8 +23,9 @@ public struct AssemblyStep: Equatable, Sendable {
 
 /// A suggested building order. A PDO file contains none, so this one is worked out:
 /// - Parts connected by glued edges form a group.
-/// - Groups close to each other form a section, built one after the other.
-/// - Within a section, groups inside or behind others come first (see `Nesting`).
+/// - Groups close to each other form a section and are built one after the other.
+/// - Sections, and the groups within each, go from the inside to the outside (see `Nesting`).
+///   Sections given by the caller keep the caller's order.
 ///
 /// How groups attach to each other is not stored in the file. `Group.sitsIn` and `Group.touching`
 /// are measured on the 3D model and say nothing about how the joint is made.
@@ -36,6 +37,10 @@ public struct AssemblyPlan: Sendable {
         public var sitsIn: [Int: Double]
         /// Groups whose surface meets this one, in building order.
         public var touching: [Int]
+        /// Share of directions (0...1) from which it can still be reached when its turn comes.
+        public var access: Double
+        /// Whether earlier groups are so much in the way that it may not go in. No order avoids this everywhere.
+        public var isHardToReach: Bool { access < Nesting.reachable }
     }
 
     public struct Section: Equatable, Sendable {
@@ -87,7 +92,8 @@ public struct AssemblyPlan: Sendable {
         let nesting = Nesting(pieces: pieces, reach: scale > 0 ? 0.5 / scale : 0) // half a millimetre on paper
         let areas = members.map { $0.reduce(0) { $0 + geometry.parts[$1].area } }
         let divided = Self.divide(members, pieces: pieces, areas: areas, nesting: nesting, requested: requested)
-        let order = divided.flatMap { nesting.buildOrder($0.members) }
+        let order = divided.reduce(into: [Int]()) { $0 += nesting.buildOrder($1.members, after: $0) }
+        let access = nesting.access(in: order)
         var position = [Int](repeating: 0, count: members.count)
         for (i, g) in order.enumerated() { position[g] = i }
         var sections: [Section] = []
@@ -129,7 +135,7 @@ public struct AssemblyPlan: Sendable {
             groups.append(Group(
                 steps: first..<steps.count, section: sections.firstIndex { $0.groups.contains(groups.count) }!,
                 sitsIn: Dictionary(uniqueKeysWithValues: nesting.inside[g].map { (position[$0.key], $0.value) }),
-                touching: nesting.touching[g].map { position[$0] }.sorted()))
+                touching: nesting.touching[g].map { position[$0] }.sorted(), access: access[groups.count]))
         }
         (self.steps, self.groups, self.sections, self.stepOfPart) = (steps, groups, sections, stepOfPart)
     }
@@ -201,27 +207,11 @@ public struct AssemblyPlan: Sendable {
             },
             touching: rest.map { Set(nesting.touching[$0].compactMap { place[$0] }) }
         ).map { $0.map { rest[$0] } }
-        let sorted = nearestFirst(clusters.map(box), areas: clusters.map { $0.reduce(0) { $0 + areas[$1] } })
+        let boxes = clusters.map(box)
+        let order = nesting.order(
+            of: clusters, after: given.flatMap { $0 }, areas: clusters.map { $0.reduce(0) { $0 + areas[$1] } },
+            gap: { a, b in simd_length(simd_max(simd_max(boxes[a].low - boxes[b].high, boxes[b].low - boxes[a].high), .zero)) })
         return given.enumerated().filter { !$0.element.isEmpty }.map { ($0.element, $0.offset) }
-            + sorted.map { (clusters[$0], nil) }
-    }
-
-    /// Starts with the largest and always continues with the one closest in space to those before.
-    private static func nearestFirst(_ boxes: [(low: SIMD3<Double>, high: SIMD3<Double>)], areas: [Double]) -> [Int] {
-        guard !boxes.isEmpty else { return [] }
-        var distance = [Double](repeating: .infinity, count: boxes.count)
-        var left = Array(boxes.indices), order: [Int] = []
-        var current = left.max { areas[$0] < areas[$1] }!
-        while true {
-            order.append(current)
-            left.removeAll { $0 == current }
-            guard !left.isEmpty else { return order }
-            for g in left {
-                let gap = simd_max(simd_max(boxes[g].low - boxes[current].high,
-                                            boxes[current].low - boxes[g].high), .zero)
-                distance[g] = min(distance[g], simd_length(gap))
-            }
-            current = left.min { (distance[$0], -areas[$0], $0) < (distance[$1], -areas[$1], $1) }!
-        }
+            + order.map { (clusters[$0], nil) }
     }
 }

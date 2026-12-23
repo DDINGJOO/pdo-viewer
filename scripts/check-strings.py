@@ -4,7 +4,7 @@ import pathlib, re, sys
 root = pathlib.Path(__file__).resolve().parent.parent
 source = "\n".join(p.read_text(encoding="utf-8") for p in (root / "Sources/PDOViewer").glob("*.swift"))
 ko = set(re.findall(r'^"((?:[^"\\]|\\.)*)"\s*=', (root / "App/ko.lproj/Localizable.strings").read_text(encoding="utf-8"), re.M))
-calls = r'(?:String\(localized: |Text\(|Label\(|Button\(|Toggle\(|Picker\(|\.help\(|accessibilityLabel\()"((?:[^"\\]|\\\([^)]*(?:\([^)]*\))*[^)]*\)|\\.)*)"'
+calls = r'(?:String\(localized: |Text\(|Label\(|Button\(|Toggle\(|Picker\(|\.help\(|accessibilityLabel\(|\bbutton\()"((?:[^"\\]|\\\([^)]*(?:\([^)]*\))*[^)]*\)|\\.)*)"'
 def key(text):
     # String-valued interpolations become %@, everything else in this app is an Int.
     return re.sub(r'\\\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)',

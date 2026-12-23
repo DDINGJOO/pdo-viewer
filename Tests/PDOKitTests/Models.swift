@@ -54,9 +54,11 @@ enum Models {
         var name = "", centre = SIMD3<Double>.zero, size = SIMD3<Double>(repeating: 1)
         /// Leaves out the face towards +y.
         var isOpen = false
+        /// Makes every face a part of its own, all glued to each other.
+        var isSplit = false
     }
 
-    /// Boxes that are not connected by any edge. Every box is one object and one part.
+    /// Boxes that are not connected by any edge. Every box is one object and, unless split, one part.
     static func boxes(_ boxes: [Box], scale: Double = 10, materials: [Material] = [paper], turned: simd_quatd? = nil) -> PDODocument {
         var objects: [Object3D] = [], parts: [Part] = []
         for (n, b) in boxes.enumerated() {
@@ -65,21 +67,22 @@ enum Models {
                 return turned?.act(v) ?? v
             }
             let quads = [[0, 1, 3, 2], [5, 4, 6, 7], [4, 0, 2, 6], [1, 5, 7, 3], [4, 5, 1, 0]] + (b.isOpen ? [] : [[2, 3, 7, 6]])
-            var x = 0.0, lines: [PatternLine] = [], sides: [[Int]: [Int]] = [:]
+            var x = 0.0, lines: [[PatternLine]] = [[]], sides: [[Int]: [Int]] = [:]
             let faces = quads.enumerated().map { f, q -> Face in
                 let w = simd_distance(vertices[q[0]], vertices[q[1]]) * scale, h = simd_distance(vertices[q[1]], vertices[q[2]]) * scale
                 let p = [SIMD2(x, 0), SIMD2(x + w, 0), SIMD2(x + w, h), SIMD2(x, h)]
                 x += w
+                if b.isSplit, f > 0 { lines.append([]) }
                 for i in 0..<4 {
-                    lines.append(PatternLine(isHidden: false, type: 0, first: .init(face: f, vertex: q[i]), second: nil))
+                    lines[lines.count - 1].append(PatternLine(isHidden: false, type: 0, first: .init(face: f, vertex: q[i]), second: nil))
                     sides[[q[i], q[(i + 1) % 4]].sorted(), default: []].append(f)
                 }
-                return Face(material: n % materials.count, part: n, corners: zip(q, p).map { corner($0, $1) })
+                return Face(material: n % materials.count, part: parts.count + lines.count - 1, corners: zip(q, p).map { corner($0, $1) })
             }
             let edges = sides.sorted { $0.key.lexicographicallyPrecedes($1.key) }
                 .map { Edge(faceA: $1[0], faceB: $1.count > 1 ? $1[1] : nil, vertexA: $0[0], vertexB: $0[1]) }
             objects.append(Object3D(name: b.name.isEmpty ? "box\(n)" : b.name, isVisible: true, vertices: vertices, faces: faces, edges: edges))
-            parts.append(Part(object: n, bounds: MMRect(x: 0, y: Double(n) * 60, width: x, height: 50), name: "", lines: lines))
+            parts += lines.map { Part(object: n, bounds: MMRect(x: 0, y: Double(n) * 60, width: x, height: 50), name: "", lines: $0) }
         }
         return document(objects, parts, scale: scale, materials: materials)
     }

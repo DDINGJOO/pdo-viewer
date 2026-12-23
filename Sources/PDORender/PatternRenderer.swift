@@ -8,13 +8,15 @@ public let pointsPerMillimetre = 72 / 25.4
 
 /// A numbered, coloured marker on a glued edge.
 public struct EdgeMark: Sendable {
+    /// The part whose edge it is.
+    public var part: Int
     public var a, b: SIMD2<Double>
     /// Unit vector pointing away from the part.
     public var outward: SIMD2<Double>
     public var label: String
     public var color: RGBA
-    public init(a: SIMD2<Double>, b: SIMD2<Double>, outward: SIMD2<Double> = .zero, label: String, color: RGBA) {
-        (self.a, self.b, self.outward, self.label, self.color) = (a, b, outward, label, color)
+    public init(part: Int, a: SIMD2<Double>, b: SIMD2<Double>, outward: SIMD2<Double> = .zero, label: String, color: RGBA) {
+        (self.part, self.a, self.b, self.outward, self.label, self.color) = (part, a, b, outward, label, color)
     }
 }
 

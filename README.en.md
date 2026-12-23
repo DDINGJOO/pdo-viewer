@@ -27,10 +27,11 @@ After that, double-click a `.pdo` file or drop it on a window.
 ## Moving around the pattern
 
 - **Move:** drag with the left button, use the wheel, or scroll with two fingers
-- **Zoom:** pinch, or hold `⌘` and turn the mouse wheel
+- **Zoom:** use the magnifier buttons at the top right, press `⌘` `+` / `⌘` `-`, pinch, or hold `⌘` and turn the mouse wheel
+- **See a whole page:** `⌘` `0`
 - **Pick a part:** click it
 
-Drag the 3D model to turn it. Zoom with the mouse wheel or by pinching.
+Drag the 3D model to turn it. Zoom with the magnifier buttons, the mouse wheel or by pinching. If you see its back first, press the round arrow button; the app remembers the side for each file.
 
 ## Using the assembly guide
 
@@ -40,12 +41,14 @@ Drag the 3D model to turn it. Zoom with the mouse wheel or by pinching.
 4. Turn on **Show whole model** to see where the part belongs on the finished model.
 5. Click other parts as you like; your place is kept. **Return to step N** takes you back.
 
-To have it on paper, save the manual with the book button at the top. This takes seconds for 250 parts and about a minute for more than 2,000.
+To have it on paper, press **Save assembly manual** at the top. This takes seconds for 250 parts and about a minute for more than 2,000.
 
 Things to know:
 
 - PDO files contain no building order. The order shown is a **suggestion**, worked out by measuring on the 3D model what lies inside and what covers it. Try the fit without glue first.
 - The file does not say how groups without shared edges attach to each other. "Meets" and "goes inside" are measured 3D positions, nothing more.
+- Large models are built one neighbourhood at a time, so now and then a part has to go into a place that is almost closed. The guide points this out in red.
+- A part enclosed by several groups together comes at the right time, but there is no separate note telling you to put it inside.
 - The file does not say which side is the front either, so the manual speaks of "one side" and "the other side".
 
 ## Supported files
