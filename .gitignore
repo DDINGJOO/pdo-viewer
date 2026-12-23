@@ -1,0 +1,7 @@
+.build/
+.swiftpm/
+DerivedData/
+dist/
+.DS_Store
+# third-party patterns must never be committed
+*.pdo
