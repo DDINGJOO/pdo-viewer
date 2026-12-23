@@ -5,9 +5,9 @@ import SceneKit
 import simd
 
 /// The 3D model with one node per part, so parts can be shown, highlighted and picked separately.
-final class ModelScene {
-    let scene = SCNScene()
-    let camera = SCNNode()
+package final class ModelScene {
+    package let scene = SCNScene()
+    package let camera = SCNNode()
     private var partNodes: [Int: SCNNode] = [:]
     private var original: [Int: [SCNMaterial]] = [:]
     private var hiddenParts = Set<Int>()
@@ -19,7 +19,10 @@ final class ModelScene {
 
     private static let line = material(NSColor(white: 0.12, alpha: 1), lit: false)
     private static let clear: SCNMaterial = { let m = material(.clear, lit: false); m.transparency = 0; return m }()
-    private static let current = material(NSColor(srgbRed: 1, green: 0.72, blue: 0.2, alpha: 1), lit: true)
+    private let current: SCNMaterial
+    /// Colour of the part being built, chosen to differ from the model's own colours.
+    let highlight: Highlight
+    private static let white = material(.white, lit: true)
     private static let picked = material(NSColor(srgbRed: 0.35, green: 0.65, blue: 1, alpha: 1), lit: true)
     private static let ghost: SCNMaterial = {
         let m = material(NSColor.systemGray, lit: true)
@@ -36,9 +39,11 @@ final class ModelScene {
         return m
     }
 
-    init(_ pattern: LoadedPattern) {
+    package init(_ pattern: LoadedPattern) {
         self.pattern = pattern
         let document = pattern.document
+        highlight = Highlight.best(for: document)
+        current = Self.material(highlight.color, lit: true)
         var low = SIMD3<Double>(repeating: .infinity), high = -low
         for o in document.objects {
             for f in o.faces { for c in f.corners {
@@ -49,10 +54,10 @@ final class ModelScene {
             centre = (low + high) / 2
             unit = 10 / max(simd_length(high - low) / 2, 1e-9)
         }
-        let materials = document.materials.map { m -> SCNMaterial in
+        let materials = document.materials.enumerated().map { i, m -> SCNMaterial in
             let c = m.color3D
             let result = Self.material(NSColor(srgbRed: CGFloat(c.r), green: CGFloat(c.g), blue: CGFloat(c.b), alpha: 1), lit: true)
-            if let image = m.texture.flatMap(PatternRenderer.image) {
+            if let image = pattern.renderer.images[i] {
                 result.diffuse.contents = image
                 result.diffuse.wrapS = .repeat
                 result.diffuse.wrapT = .repeat
@@ -145,7 +150,7 @@ final class ModelScene {
 
     // MARK: State
 
-    private enum Look { case normal, current, picked, ghost, hidden }
+    private enum Look { case normal, current, picked, ghost, colorless, hidden }
 
     private func set(_ look: Look, _ part: Int) {
         guard let node = partNodes[part], let own = original[part] else { return }
@@ -153,9 +158,10 @@ final class ModelScene {
         let replacement: SCNMaterial?
         switch look {
         case .normal, .hidden: replacement = nil
-        case .current: replacement = Self.current
+        case .current: replacement = current
         case .picked: replacement = Self.picked
         case .ghost: replacement = Self.ghost
+        case .colorless: replacement = Self.white
         }
         node.geometry?.materials = own.map { m in
             guard let replacement else { return m }
@@ -163,7 +169,7 @@ final class ModelScene {
         }
     }
 
-    func showAll(selected: Int?) {
+    package func showAll(selected: Int?) {
         joints.childNodes.forEach { $0.removeFromParentNode() }
         loose.isHidden = false
         for part in partNodes.keys {
@@ -172,7 +178,7 @@ final class ModelScene {
     }
 
     /// Shows the current group up to `index`; the rest of the model is hidden or faint.
-    func show(step index: Int, wholeModel: Bool) {
+    package func show(step index: Int, wholeModel: Bool) {
         let plan = pattern.plan, step = plan.steps[index], group = plan.groups[step.group].steps
         joints.childNodes.forEach { $0.removeFromParentNode() }
         loose.isHidden = true
@@ -186,6 +192,36 @@ final class ModelScene {
         for (i, join) in step.joins.enumerated() {
             addJoint(position(join.object, join.vertexA), position(join.object, join.vertexB),
                      label: AssemblyMarks.label(i), color: AssemblyMarks.color(i), size: size)
+        }
+    }
+
+    /// Shows exactly these parts. Used for printed pictures.
+    func show(plain: Set<Int>, current: Set<Int> = [], ghost: Set<Int> = [], joints step: AssemblyStep? = nil, colorless: Bool = false) {
+        joints.childNodes.forEach { $0.removeFromParentNode() }
+        loose.isHidden = true
+        for part in partNodes.keys {
+            set(current.contains(part) ? .current : plain.contains(part) ? (colorless ? .colorless : .normal) : ghost.contains(part) ? .ghost : .hidden, part)
+        }
+        guard let step else { return }
+        let size = points(plain.union(current)).reduce((SIMD3<Double>(repeating: .infinity), SIMD3<Double>(repeating: -.infinity))) {
+            (simd_min($0.0, $1), simd_max($0.1, $1))
+        }
+        for (i, join) in step.joins.enumerated() {
+            addJoint(position(join.object, join.vertexA), position(join.object, join.vertexB),
+                     label: AssemblyMarks.label(i), color: AssemblyMarks.color(i), size: simd_distance(size.0, size.1) / 2)
+        }
+    }
+
+    /// Moves parts away from where they belong, for exploded pictures.
+    func move(_ offsets: [Int: SIMD3<Double>]) {
+        for (part, node) in partNodes { node.simdPosition = SIMD3<Float>(offsets[part] ?? .zero) }
+    }
+
+    /// Corners of the parts in scene coordinates, where they belong.
+    func points(_ parts: Set<Int>) -> [SIMD3<Double>] {
+        parts.sorted().flatMap { p -> [SIMD3<Double>] in
+            let o = pattern.document.unfolding!.parts[p].object, object = pattern.document.objects[o]
+            return pattern.geometry.parts[p].faces.flatMap { object.faces[$0.face].corners.map { position(o, $0.vertex) } }
         }
     }
 
@@ -228,7 +264,7 @@ final class ModelScene {
 
     // MARK: Camera
 
-    func bounds(step: Int?, wholeModel: Bool) -> (centre: SIMD3<Double>, radius: Double) {
+    package func bounds(step: Int?, wholeModel: Bool) -> (centre: SIMD3<Double>, radius: Double) {
         var nodes: [SCNNode]
         if let step, !wholeModel {
             nodes = pattern.plan.groups[pattern.plan.steps[step].group].steps
@@ -247,5 +283,5 @@ final class ModelScene {
         return ((low + high) / 2, max(simd_length(high - low) / 2, 0.01))
     }
 
-    func part(of node: SCNNode) -> Int? { node.name.flatMap(Int.init) }
+    package func part(of node: SCNNode) -> Int? { node.name.flatMap(Int.init) }
 }

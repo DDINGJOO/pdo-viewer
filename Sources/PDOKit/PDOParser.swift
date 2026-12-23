@@ -24,23 +24,25 @@ public enum PDOParser {
         }
         let locale = try reader.string()
         let codePage = try reader.string()
-        reader.narrowEncoding = narrowEncoding(locale: locale, codePage: codePage)
+        reader.narrowEncodings = narrowEncodings(locale: locale, codePage: codePage)
         let lock = try reader.i32()
         try skipProtectionBlock(&reader, version: version)
         _ = try reader.f64s(4) // overall size and origin; derived from the vertices instead
 
         var objects = try reader.list(minimumItemSize: 17, of: "object", object)
         var materials: [Material] = []
+        var budget = pictureBudget
         for _ in 0..<(try reader.count(minimumItemSize: 85, of: "material")) {
-            materials.append(try material(&reader, &warnings))
+            materials.append(try material(&reader, &budget, &warnings))
         }
 
         var unfolding: Unfolding?
-        if try reader.bool() { unfolding = try unfold(&reader, version: version, &warnings) }
+        if try reader.bool() { unfolding = try unfold(&reader, version: version, &budget, &warnings) }
         else { warnings.append(.noUnfolding) }
 
         let settings = readSettings(&reader, version: version, &warnings)
         validate(&objects, &unfolding, materialCount: materials.count, &warnings)
+        if reader.guessedText { warnings.append(.guessedTextEncoding) }
         return PDODocument(
             version: version, build: build, application: application, isEditLocked: lock != 0,
             objects: objects, materials: materials, unfolding: unfolding,
@@ -49,10 +51,26 @@ public enum PDOParser {
 
     // MARK: Header
 
-    private static func narrowEncoding(locale: String, codePage: String) -> String.Encoding {
-        if let page = UInt32(codePage), page > 0 { return BinaryReader.encoding(windowsCodePage: page) }
-        if locale.lowercased().hasPrefix("ko") { return BinaryReader.encoding(windowsCodePage: 949) }
-        return BinaryReader.encoding(windowsCodePage: 932)
+    /// Windows code pages by language. English is missing on purpose: it says nothing about the names
+    /// in the file, and patterns with Japanese names marked as English exist.
+    private static let codePages: [(page: UInt32, languages: Set<String>)] = [
+        (932, ["ja"]), (949, ["ko"]), (936, ["zh"]), (874, ["th"]), (1258, ["vi"]),
+        (1250, ["pl", "cs", "sk", "hu", "ro", "hr", "sl", "sq"]), (1251, ["ru", "uk", "be", "bg", "mk", "sr"]),
+        (1252, ["de", "fr", "es", "it", "pt", "nl", "sv", "da", "nb", "nn", "no", "fi", "is", "ca", "eu", "gl", "id", "ms"]),
+        (1253, ["el"]), (1254, ["tr", "az"]), (1255, ["he"]), (1256, ["ar", "fa", "ur"]), (1257, ["lt", "lv", "et"]),
+    ]
+
+    private static func narrowEncodings(locale: String, codePage: String) -> [String.Encoding] {
+        if let page = UInt32(codePage), page > 0 { return [BinaryReader.encoding(windowsCodePage: page)] }
+        let tags = locale.lowercased().split { "-_".contains($0) }.map(String.init)
+        let language = tags.first ?? ""
+        if language == "zh", !Set(tags).isDisjoint(with: ["tw", "hk", "mo", "hant"]) {
+            return [BinaryReader.encoding(windowsCodePage: 950)]
+        }
+        if let known = codePages.first(where: { $0.languages.contains(language) }) {
+            return [BinaryReader.encoding(windowsCodePage: known.page)]
+        }
+        return [932, 1252].map(BinaryReader.encoding(windowsCodePage:))
     }
 
     /// The block holds a 32-character digest plus flags. Later writers put two flag bytes in front of
@@ -111,7 +129,13 @@ public enum PDOParser {
 
     // MARK: Materials
 
-    private static func material(_ r: inout BinaryReader, _ warnings: inout [PDOWarning]) throws -> Material {
+    /// Bytes all unpacked pictures of a file may take together. A small file could otherwise ask for
+    /// many gigabytes.
+    static let pictureBudget = 512 << 20
+
+    private static func material(
+        _ r: inout BinaryReader, _ budget: inout Int, _ warnings: inout [PDOWarning]
+    ) throws -> Material {
         let name = try r.string()
         let c = try (0..<20).map { _ in try r.f32() }
         var result = Material(
@@ -120,20 +144,21 @@ public enum PDOParser {
             color2D: RGBA(r: c[17], g: c[18], b: c[19], a: c[16]), // stored as ARGB
             texture: nil)
         if try r.bool() {
-            result.texture = try texture(&r)
+            result.texture = try texture(&r, &budget)
             if result.texture == nil { warnings.append(.unreadableTexture(material: name)) }
         }
         return result
     }
 
-    /// Returns `nil` when the picture itself is damaged; the reader is then already past it.
-    private static func texture(_ r: inout BinaryReader) throws -> Texture? {
+    /// Returns `nil` when the picture itself is damaged or too large; the reader is then already past it.
+    static func texture(_ r: inout BinaryReader, _ budget: inout Int) throws -> Texture? {
         let width = try r.i32(), height = try r.i32()
         let data = try r.take(try r.count(minimumItemSize: 1, of: "texture byte"))
         guard (1...32768).contains(width), (1...32768).contains(height),
               // Deflate cannot expand more than about 1032 times.
-              width * height * 3 <= data.count * 1040,
+              width * height * 3 <= data.count * 1040, width * height * 3 <= budget,
               let rgb = inflateZlib(data, expectedSize: width * height * 3) else { return nil }
+        budget -= rgb.count
         return Texture(width: width, height: height, rgb: rgb)
     }
 
@@ -145,7 +170,7 @@ public enum PDOParser {
     }
 
     private static func unfold(
-        _ r: inout BinaryReader, version: Int, _ warnings: inout [PDOWarning]
+        _ r: inout BinaryReader, version: Int, _ budget: inout Int, _ warnings: inout [PDOWarning]
     ) throws -> Unfolding {
         let scale = try r.f64()
         _ = try r.u8()
@@ -166,7 +191,7 @@ public enum PDOParser {
         func images(_ r: inout BinaryReader) throws -> [PlacedImage] {
             try r.list(minimumItemSize: 44, of: "image") { r -> PlacedImage? in
                 let bounds = try rect(&r)
-                guard let picture = try texture(&r) else { unreadable += 1; return nil }
+                guard let picture = try texture(&r, &budget) else { unreadable += 1; return nil }
                 return PlacedImage(bounds: bounds, texture: picture)
             }.compactMap { $0 }
         }
@@ -193,9 +218,10 @@ public enum PDOParser {
     ) -> PageSettings {
         for hasExtraItems in [version == 6, version != 6] {
             var attempt = reader
-            if let (settings, paper) = try? settingsBlock(&attempt, version: version, extraItems: hasExtraItems) {
+            if let (settings, paper, styles) = try? settingsBlock(&attempt, version: version, extraItems: hasExtraItems) {
                 reader = attempt
                 if let paper { warnings.append(.unknownPaperType(paper)) }
+                if styles > 0 { warnings.append(.unknownLineStyles(styles)) }
                 return settings
             }
         }
@@ -211,7 +237,7 @@ public enum PDOParser {
 
     private static func settingsBlock(
         _ r: inout BinaryReader, version: Int, extraItems: Bool
-    ) throws -> (PageSettings, unknownPaper: Int?) {
+    ) throws -> (PageSettings, unknownPaper: Int?, unknownStyles: Int) {
         if extraItems {
             _ = try r.list(minimumItemSize: 4, of: "extra item") { r in
                 _ = try r.take(4 * (try r.count(minimumItemSize: 4, of: "extra value")))
@@ -223,9 +249,8 @@ public enum PDOParser {
         s.hideFlatFolds = try r.bool()
         s.flatFoldAngle = Double(try r.i32())
         _ = try r.u8()
-        s.mountainStyle = LineStyle(rawValue: try r.i32()) ?? .solid
-        s.valleyStyle = LineStyle(rawValue: try r.i32()) ?? .solid
-        s.cutStyle = LineStyle(rawValue: try r.i32()) ?? .solid
+        let styles = try (0..<3).map { _ in LineStyle(rawValue: try r.i32()) }
+        (s.mountainStyle, s.valleyStyle, s.cutStyle) = (styles[0] ?? .solid, styles[1] ?? .solid, styles[2] ?? .solid)
         _ = try r.i32() // edge ID font size
         let paper = try r.i32()
         var unknownPaper: Int?
@@ -259,7 +284,7 @@ public enum PDOParser {
                 throw PDOError.corrupt(offset: r.offset, reason: "end marker missing")
             }
         }
-        return (s, unknownPaper)
+        return (s, unknownPaper, styles.count { $0 == nil })
     }
 
     // MARK: Validation
@@ -309,8 +334,9 @@ public enum PDOParser {
                 }
                 let faces = objects[part.object].faces
                 u.parts[p].lines.removeAll { l in
-                    !hasCorner(faces, l.first.face, l.first.vertex)
-                        || l.second.map { !hasCorner(faces, $0.face, $0.vertex) } ?? false
+                    // A line of another part would be drawn at the wrong place.
+                    !hasCorner(faces, l.first.face, l.first.vertex) || faces[l.first.face].part != p
+                        || l.second.map { !hasCorner(faces, $0.face, $0.vertex) || faces[$0.face].part != p } ?? false
                 }
                 badLines += part.lines.count - u.parts[p].lines.count
                 unknownTypes += u.parts[p].lines.filter { !(0...3).contains($0.type) }.count

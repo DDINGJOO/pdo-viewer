@@ -26,6 +26,59 @@ private func load(_ configure: (inout PDOBuilder) -> Void = { _ in }) throws
         #expect(try fold(0.01).isHidden) // flatter than the file's 175 degree limit
     }
 
+    /// The flap ends up on the neighbouring face, so it bends like a fold between the two would.
+    @Test(arguments: [90.0, -90, 45, -45]) func flapsFoldLikeTheEdgeTheyClose(degrees: Double) throws {
+        let bend = degrees * .pi / 180
+        let fold = try #require(try load { $0.bend = bend }.geometry.parts[0].segments.first { $0.vertexA == 2 && $0.vertexB == 3 })
+        var doc = try load { $0.bend = bend; $0.partOfQuad = [0, 1] }.doc
+        doc.objects[0].faces[0].corners[1].hasFlap = true // the edge from vertex 2 to 3
+        let part = PatternGeometry(document: doc).parts[0]
+        #expect(part.flaps.count == 2)
+        #expect(part.segments.first { $0.vertexA == 2 && $0.vertexB == 3 }?.kind == fold.kind)
+        // An open edge has no neighbour to follow.
+        #expect(part.segments.first { $0.vertexA == 0 && $0.vertexB == 2 }?.kind == .mountain)
+    }
+
+    @Test func explicitLineTypesBeatTheAngle() throws {
+        var doc = try load().doc
+        let fold = try #require(doc.unfolding!.parts[0].lines.firstIndex { $0.second != nil })
+        func kind(type: Int, isHidden: Bool = false) -> (PatternGeometry.SegmentKind, Bool) {
+            doc.unfolding!.parts[0].lines[fold].type = type
+            doc.unfolding!.parts[0].lines[fold].isHidden = isHidden
+            let s = PatternGeometry(document: doc).parts[0].segments[fold]
+            return (s.kind, s.isHidden)
+        }
+        #expect(kind(type: 0) == (.mountain, false))
+        #expect(kind(type: 1) == (.mountain, false))
+        #expect(kind(type: 2) == (.valley, false))
+        #expect(kind(type: 3).1)
+        #expect(kind(type: 2, isHidden: true).1)
+    }
+
+    /// Four differently coloured quarters, so that a mirrored or turned picture is noticed.
+    @Test func texturesKeepTheirOrientation() throws {
+        let colours: [[UInt8]] = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 255, 0]] // top row, bottom row
+        var doc = try load { $0.scale = 40; $0.origin = (0, 0) }.doc
+        doc.materials[0].texture = Texture(width: 2, height: 2, rgb: Data(colours.flatMap { $0 }))
+        for shift in [0.0, 3, -2] { // textures repeat
+            for f in doc.objects[0].faces.indices { for c in doc.objects[0].faces[f].corners.indices { doc.objects[0].faces[f].corners[c].uv += SIMD2(shift, -shift) } }
+            let renderer = PatternRenderer(document: doc, geometry: PatternGeometry(document: doc))
+            var px = [UInt8](repeating: 255, count: 40 * 40 * 4)
+            px.withUnsafeMutableBytes { p in
+                let c = CGContext(data: p.baseAddress, width: 40, height: 40, bitsPerComponent: 8, bytesPerRow: 160,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+                c.translateBy(x: 0, y: 40)
+                c.scaleBy(x: 1, y: -1)
+                renderer.draw(in: c, area: MMRect(x: 0, y: 0, width: 40, height: 40))
+            }
+            // Corners of the first face, which has texture coordinates 0...1 running with the page.
+            for (i, (x, y)) in [(4, 4), (36, 4), (4, 36), (36, 36)].enumerated() {
+                let at = (y * 40 + x) * 4
+                #expect(zip(px[at..<at + 3], colours[i]).allSatisfy { abs(Int($0) - Int($1)) < 12 }, "corner \(i), shift \(shift)")
+            }
+        }
+    }
+
     @Test func pointsAreInPageMillimetres() throws {
         let part = try load().geometry.parts[0]
         #expect(part.faces[1].points[1] == SIMD2(25, 5))
@@ -60,12 +113,32 @@ private func load(_ configure: (inout PDOBuilder) -> Void = { _ in }) throws
         let off = try load { $0.origin.x = -500 }.layout
         #expect(off.pages.map(\.isOffSheet) == [false, true]) // the text block stays on sheet one
         #expect(off.pageOfPart == [1])
+        // Every sheet is known, the one with the middle of the part being the main one.
+        let wide = try load { $0.origin.x = 175; $0.scale = 20 }.layout
+        #expect((wide.pageOfPart, wide.pagesOfPart) == ([1], [[0, 1]]))
     }
 
     @Test func absurdCoordinatesDoNotCreatePages() throws {
         let l = try load { $0.origin.x = 1e300 }.layout
         #expect(l.pageOfPart == [nil])
         #expect(l.pages.count == 1)
+        // One part as large as hundreds of sheets.
+        #expect(try load { $0.scale = 1e4 }.layout.pages.count == 1)
+    }
+
+    /// Whatever cannot be seen on the printed pattern has to be announced.
+    @Test func missingPartsAreReported() throws {
+        func gaps(_ configure: (inout PDOBuilder) -> Void = { _ in }, _ change: (inout PDODocument) -> Void = { _ in }) throws -> [PDOWarning] {
+            var d = try load(configure).doc
+            change(&d)
+            let g = PatternGeometry(document: d)
+            return d.gaps(geometry: g, layout: PageLayout(document: d, geometry: g), plan: AssemblyPlan(document: d, geometry: g))
+        }
+        #expect(try gaps() == [])
+        #expect(try gaps { $0.origin.x = -500 } == [.partsOffSheet(1)])
+        #expect(try gaps { $0.origin.x = 1e300 } == [.partsWithoutSheet(1)])
+        #expect(try gaps({ $0.partOfQuad = [0, 1] }, { $0.objects[0].faces[1].part = nil }) == [.facesWithoutPart(1)])
+        #expect(try gaps({ _ in }, { $0.unfolding!.parts[0].lines.removeAll { $0.second != nil } }) == [.unresolvedEdges(1)])
     }
 
     @Test func pdfIsExactlyLifeSize() throws {
@@ -138,10 +211,45 @@ private func load(_ configure: (inout PDOBuilder) -> Void = { _ in }) throws
     /// Two quads that share an edge and a part, but are cut apart there, close on themselves.
     @Test func cutInsideOnePartIsASelfJoin() throws {
         var (doc, _, _, _) = try load()
-        doc.unfolding!.parts[0].lines.removeAll { $0.second != nil }
+        let fold = try #require(doc.unfolding!.parts[0].lines.firstIndex { $0.second != nil })
+        let other = doc.unfolding!.parts[0].lines[fold].second!
+        doc.unfolding!.parts[0].lines[fold].second = nil
+        // Cut on one side only: the file is damaged, and "glue here" could be wrong.
+        let half = AssemblyPlan(document: doc, geometry: PatternGeometry(document: doc))
+        #expect((half.steps[0].joins.count, half.unresolvedEdges) == (0, 1))
+        doc.unfolding!.parts[0].lines.append(PatternLine(isHidden: false, type: 0, first: other, second: nil))
         let plan = AssemblyPlan(document: doc, geometry: PatternGeometry(document: doc))
         #expect(plan.steps.count == 1)
         #expect(plan.steps[0].joins.map(\.isSelfJoin) == [true])
+        #expect(plan.unresolvedEdges == 0)
+    }
+
+    struct SheetCase: Sendable { var rows: [String], order: [Int] }
+    static let sheets: [SheetCase] = [
+        SheetCase(rows: ["AAABB", "AAA.B", "CC..."], order: [0, 2, 1]), // B is larger, but C is held by two edges
+        SheetCase(rows: ["BBBCC", "BBB.C", "AA..."], order: [1, 0, 2]), // same shape, other letters
+        SheetCase(rows: ["AAAB", "AAAC", "...C"], order: [0, 2, 1]), // one edge each, so the larger one
+        SheetCase(rows: ["AABC", "AA.D", "...D"], order: [0, 1, 2, 3]),
+    ]
+
+    /// The next part is the one held by the most edges, not the largest or the first in the file.
+    @Test(arguments: sheets) func partsHeldByMostEdgesComeNext(sheet: SheetCase) {
+        let doc = Models.sheet(sheet.rows), plan = AssemblyPlan(document: doc, geometry: PatternGeometry(document: doc))
+        #expect(plan.steps.map(\.part) == sheet.order)
+        #expect(plan.unresolvedEdges == 0)
+        // Each step lists every edge to the parts already placed.
+        var placed = Set<Int>(), glued = 0
+        for step in plan.steps {
+            #expect(step.joins.allSatisfy { placed.contains($0.otherPart) })
+            placed.insert(step.part)
+            glued += step.joins.count
+        }
+        let faces = doc.objects[0].faces
+        let between = doc.objects[0].edges.filter { e in
+            guard let other = e.faceB else { return false }
+            return faces[e.faceA].part != faces[other].part
+        }
+        #expect(glued == between.count)
     }
 
     @Test func unconnectedPartsBecomeSeparateGroups() throws {

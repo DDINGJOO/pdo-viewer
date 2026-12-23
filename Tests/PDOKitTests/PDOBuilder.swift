@@ -19,11 +19,18 @@ struct PDOBuilder {
     var hasUnfolding = true
     var paper = 0
     var landscape = false
-    var objectName = "상자"
+    var objectName = "상자", materialName = "종이", textLines = ["흰색", "x4장"]
     var comment = "hello"
     var origin = (x: 5.0, y: 5.0)
     var faceVertexOverride: Int?
     var lineFaceOverride: Int?
+    var edgeVertexOverride: Int?
+    /// x and u of the very first corner.
+    var cornerOverride: (x: Double, u: Double)?
+    var locale = "ko-KR", codePageName = "us-ascii"
+    /// Windows code page the narrow strings are written in.
+    var codePage: UInt32 = 949
+    var lineStyles = [0, 2, 0]
     var endMarker = 9999
     /// Designer 6 style ending: optional flag byte, another marker, view transform.
     var transformTail: (hasFlag: Bool, Void)?
@@ -36,7 +43,7 @@ struct PDOBuilder {
     private mutating func u8(_ v: UInt8) { out.append(v) }
     private mutating func str(_ s: String, shifted: Bool = true) {
         let encoding: String.Encoding = String.Encoding(
-            rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringConvertWindowsCodepageToEncoding(949)))
+            rawValue: CFStringConvertEncodingToNSStringEncoding(CFStringConvertWindowsCodepageToEncoding(codePage)))
         let body = [UInt8](s.data(using: wide ? .utf16LittleEndian : encoding)!)
         let key = shifted && version >= 5 ? shift : 0
         let end = [UInt8](repeating: plainTerminator ? 0 : key, count: wide ? 2 : 1)
@@ -58,7 +65,7 @@ struct PDOBuilder {
         out = Array("version 3\n".utf8)
         i32(version); i32(wide ? 1 : 0); i32(build)
         if version >= 5 { str("Pepakura Designer \(version - 2)", shifted: false); i32(Int(shift)) }
-        str("ko-KR"); str("us-ascii"); i32(lock)
+        str(locale); str(codePageName); i32(lock)
         let digest = String(repeating: "a", count: 32)
         if version == 4 { str(digest) }
         else if version == 5 && !lateHeaderInV5 { str(digest); u8(0); u8(1) }
@@ -78,7 +85,8 @@ struct PDOBuilder {
             let corners = [(2 * q, 0.0, 0.0), (2 * q + 2, 1.0, 0.0), (2 * q + 3, 1.0, 1.0), (2 * q + 1, 0.0, 1.0)]
             for (n, c) in corners.enumerated() {
                 i32(n == 0 && q == 0 ? faceVertexOverride ?? c.0 : c.0)
-                f64(x0 + c.1 * scale); f64(c.2 * scale); f64(c.1); f64(c.2)
+                let odd = n == 0 && q == 0 ? cornerOverride : nil
+                f64(odd?.x ?? x0 + c.1 * scale); f64(c.2 * scale); f64(odd?.u ?? c.1); f64(c.2)
                 u8(n == 0 ? 1 : 0); f64(3); f64(.pi / 4); f64(.pi / 4)
                 for _ in 0..<6 { i32(0) }
             }
@@ -87,10 +95,10 @@ struct PDOBuilder {
         i32(quads + 1)
         for j in 0...quads {
             i32(j == 0 ? 0 : j - 1); i32(j == 0 || j == quads ? -1 : j)
-            i32(2 * j); i32(2 * j + 1); out += [0, 0]; i32(0)
+            i32(j == 0 ? edgeVertexOverride ?? 0 : 2 * j); i32(2 * j + 1); out += [0, 0]; i32(0)
         }
 
-        i32(1); str("종이"); for c in 0..<20 { f32(c == 17 ? 0.5 : 1) }
+        i32(1); str(materialName); for c in 0..<20 { f32(c == 17 ? 0.5 : 1) }
         if let t = texture { u8(1); i32(t.width); i32(t.height); i32(t.zlib.count); out += t.zlib } else { u8(0) }
 
         u8(hasUnfolding ? 1 : 0)
@@ -98,7 +106,7 @@ struct PDOBuilder {
 
         if version == 6 { i32(1); i32(2); i32(7); i32(8) }
         for b: UInt8 in [1, 0, 0, 1, 1] { u8(b) }
-        i32(175); u8(0); i32(0); i32(2); i32(0); i32(5)
+        i32(175); u8(0); lineStyles.forEach { i32($0) }; i32(5)
         i32(paper); if paper == 11 { f64(300); f64(200) }
         i32(landscape ? 1 : 0); i32(15); i32(10)
         for _ in 0..<12 { f64(1) }
@@ -139,7 +147,7 @@ struct PDOBuilder {
         }
         i32(1)
         for v in [1.0, 2, 30, 10, 1.5] { f64(v) }
-        out += [255, 0, 0, 0]; i32(12); str("Gulim"); i32(2); str("흰색"); str("x4장")
+        out += [255, 0, 0, 0]; i32(12); str("Gulim"); i32(textLines.count); textLines.forEach { str($0) }
         i32(0); i32(0)
     }
 }

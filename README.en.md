@@ -7,7 +7,8 @@ A free viewer that opens Pepakura Designer patterns (`.pdo`) directly on a Mac. 
 ## What it does
 
 - **Shows the 3D model and the pattern side by side.** Click a part in one view to find it in the other.
-- **Guides you through assembly.** Build patterns that came without instructions, one part at a time. Edges that belong together have the same number and colour in 3D and in the pattern. The app remembers your step for each file.
+- **Guides you through assembly.** Build patterns that came without instructions, one part at a time, from the inside to the outside. Edges that belong together have the same number and colour in 3D and in the pattern. The app remembers your place for each file.
+- **Writes an assembly manual.** The same guide as a printable PDF: what to cut, what it becomes and where it goes, with a warning when something has to go inside before you close a piece.
 - **Prints and saves PDFs at life size.** Output is always 1:1.
 - Shows textures, mountain and valley folds, glue flaps and text placed on the pattern.
 
@@ -26,31 +27,64 @@ After that, double-click a `.pdo` file or drop it on a window.
 ## Using the assembly guide
 
 1. Choose **Assembly** at the top.
-2. Find the orange part in the pattern and cut it out. Its page is shown at the bottom.
+2. Find the part that is coloured in 3D in the pattern and cut it out. Its page is shown at the bottom.
 3. Glue matching numbers together, then press `→` for the next step.
 4. Turn on **Show whole model** to see where the part belongs on the finished model.
+5. Click other parts as you like; your place is kept. **Return to step N** takes you back.
 
-Two things to know:
+To have it on paper, save the manual with the book button at the top. This takes seconds for 250 parts and about a minute for more than 2,000.
 
-- PDO files contain no building order. The order shown is a **suggestion** worked out from the edges that belong together.
-- The file does not say where groups without shared edges attach to each other. The app does not guess; it shows their 3D position.
+Things to know:
+
+- PDO files contain no building order. The order shown is a **suggestion**, worked out by measuring on the 3D model what lies inside and what covers it. Try the fit without glue first.
+- The file does not say how groups without shared edges attach to each other. "Meets" and "goes inside" are measured 3D positions, nothing more.
+- The file does not say which side is the front either, so the manual speaks of "one side" and "the other side".
 
 ## Supported files
 
-| Made with | Status |
-|---|---|
-| Pepakura Designer 2, 3, 4 | Checked with real patterns |
-| Pepakura Designer 6 | Checked with simple samples |
-| Pepakura Designer 5 | Same format family, expected to work, not checked |
-| Pepakura Designer 1 | Different format, not supported |
+| Format version | Made with | Status |
+|---|---|---|
+| 4 | Pepakura Designer 2 | Checked with 2 real patterns |
+| 5 | Pepakura Designer 3 | Checked with 1 real pattern |
+| 6 | Pepakura Designer 4 | Checked with 16 real patterns |
+| 6 | Pepakura Designer 6 | Checked with simple samples only |
+| 6 | Pepakura Designer 5 | Expected to work, not checked |
+| other | Pepakura Designer 1 and others | Not supported |
 
-If something in a file cannot be read, the app says so at the top of the window. Custom line colours and edge ID settings are not used yet.
+If something in a file cannot be read, or some parts are not printed, the app says so at the top of the window. Not done yet:
+
+- Custom line colours and edge ID settings are not used.
+- Old files do not always say which language their texts are in, so names may look wrong. The app tells you when it had to guess.
 
 If a file does not open, please add the output of this command to an issue. **Do not upload patterns made by other people.**
 
 ```bash
 swift run pdoinfo file.pdo
 ```
+
+### Adjusting the manual
+
+From the command line you can set the title, section names, notes, the front of the model and what the sheets are called. Everything is optional, and names that do not exist are reported as errors.
+
+```bash
+swift run -c release pdoinfo --guide manual.pdf --options guide.json file.pdo
+```
+
+```json
+{
+  "title": "My robot",
+  "frontAngle": 180,
+  "notes": ["Build the left arm once more from the mirrored sheet."],
+  "sections": [
+    { "title": "Body", "objects": ["Body"], "note": "Start here." },
+    { "title": "Head", "parts": [12, 13, 14] }
+  ],
+  "sheets": { "3": "Booklet p. 4" },
+  "places": { "12": "Booklet p. 11" }
+}
+```
+
+`objects` are names of 3D objects. The numbers in `parts` and `places` are the part numbers the app shows after `#`. `frontAngle` is the direction the model faces, in degrees.
 
 ## Build
 

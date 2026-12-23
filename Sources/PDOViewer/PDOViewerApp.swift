@@ -1,3 +1,4 @@
+import PDOGuide
 import PDOKit
 import PDORender
 import SwiftUI
@@ -15,7 +16,7 @@ struct PDOViewerApp: App {
             ContentView(pattern: file.document.pattern, title: file.fileURL?.deletingPathExtension().lastPathComponent ?? "PDO")
         }
         .commands {
-            CommandGroup(replacing: .printItem) { PrintCommand() }
+            CommandGroup(replacing: .printItem) { PaperCommands() }
         }
     }
 }

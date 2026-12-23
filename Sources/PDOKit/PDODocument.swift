@@ -55,7 +55,7 @@ public struct Object3D: Equatable, Sendable {
 public struct Texture: Equatable, Sendable {
     public var width, height: Int
     /// Tightly packed RGB rows, top row first.
-    public var rgb: [UInt8]
+    public var rgb: Data
 }
 
 public struct Material: Equatable, Sendable {
@@ -140,6 +140,36 @@ public enum PDOWarning: Equatable, Sendable {
     case unreadableSettings
     case unknownPaperType(Int)
     case unknownLineTypes(Int)
+    case unknownLineStyles(Int)
+    /// The file does not say which language its texts are in, so accented or Asian letters may be wrong.
+    case guessedTextEncoding
+
+    // Found when the pattern is worked out, see `PDODocument.gaps`.
+    /// Parts the author moved off the paper. They are not printed.
+    case partsOffSheet(Int)
+    /// Parts at impossible positions, which are on no sheet at all.
+    case partsWithoutSheet(Int)
+    /// Faces of the model that belong to no part, so they are missing from pattern and assembly.
+    case facesWithoutPart(Int)
+    /// Edges inside a part that are neither a fold nor a cut, so nothing can be said about them.
+    case unresolvedEdges(Int)
+}
+
+extension PDODocument {
+    /// What a builder would miss when relying on the pattern, the print or the assembly plan alone.
+    public func gaps(geometry: PatternGeometry, layout: PageLayout, plan: AssemblyPlan) -> [PDOWarning] {
+        guard unfolding != nil else { return [] }
+        var result: [PDOWarning] = []
+        let drawn = geometry.parts.indices.filter { !geometry.parts[$0].faces.isEmpty }
+        let off = drawn.count { layout.pageOfPart[$0].map { layout.pages[$0].isOffSheet } ?? false }
+        let lost = drawn.count { layout.pageOfPart[$0] == nil }
+        let loose = objects.reduce(0) { $0 + $1.faces.count { $0.part == nil && !$0.corners.isEmpty } }
+        if off > 0 { result.append(.partsOffSheet(off)) }
+        if lost > 0 { result.append(.partsWithoutSheet(lost)) }
+        if loose > 0 { result.append(.facesWithoutPart(loose)) }
+        if plan.unresolvedEdges > 0 { result.append(.unresolvedEdges(plan.unresolvedEdges)) }
+        return result
+    }
 }
 
 public struct PDODocument: Sendable {

@@ -13,6 +13,8 @@ done
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 lipo -create "${binaries[@]}" -output "$app/Contents/MacOS/PDOViewer"
+# Debug records contain the builder's folder names.
+strip -S "$app/Contents/MacOS/PDOViewer"
 sed "s/VERSION/$version/" App/Info.plist > "$app/Contents/Info.plist"
 cp -R App/*.lproj "$app/Contents/Resources/"
 if [ -f App/AppIcon.icns ]; then

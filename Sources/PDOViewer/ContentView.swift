@@ -1,3 +1,4 @@
+import PDOGuide
 import PDOKit
 import PDORender
 import SwiftUI
@@ -16,7 +17,7 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !model.pattern.document.warnings.isEmpty { WarningBar(warnings: model.pattern.document.warnings) }
+            if !model.pattern.warnings.isEmpty { WarningBar(warnings: model.pattern.warnings) }
             HSplitView {
                 ModelView(model: model).frame(minWidth: 280, maxWidth: .infinity, maxHeight: .infinity)
                 if hasPattern {
@@ -24,10 +25,11 @@ struct ContentView: View {
                 }
             }
             Divider()
+            if let manual = model.manual { ManualBar(model: model, manual: manual); Divider() }
             if model.step != nil { AssemblyBar(model: model) } else { InfoBar(model: model) }
         }
         .frame(minWidth: 760, minHeight: 480)
-        .focusedSceneValue(\.viewer, model)
+        .focusedSceneValue(\.viewer, ViewerFocus(model: model, title: title))
         .toolbar {
             ToolbarItem(placement: .principal) {
                 Picker("Mode", selection: $model.mode) {
@@ -41,6 +43,9 @@ struct ContentView: View {
                 Button { model.exportPDF(suggestedName: title) } label: { Label("Save as PDF", systemImage: "arrow.down.doc") }
                     .help("Save the pattern as a life-size PDF")
                     .disabled(model.printablePages.isEmpty)
+                Button { model.exportManual(suggestedName: title) } label: { Label("Save assembly manual", systemImage: "book") }
+                    .help("Save a step-by-step assembly manual as PDF")
+                    .disabled(model.steps.isEmpty || model.manual != nil)
                 Button { model.printPattern() } label: { Label("Print", systemImage: "printer") }
                     .help("Print the pattern at life size")
                     .disabled(model.printablePages.isEmpty)
@@ -70,9 +75,9 @@ private struct InfoBar: View {
         HStack(spacing: 12) {
             if let part = model.selected {
                 Text("Part \(model.partName(part))").bold()
-                if let page = model.pageNumber(part) { Text("Page \(page)") }
+                PageLabel(model: model, part: part)
             } else {
-                Text("\(d.unfolding?.parts.count ?? 0) parts, \(model.pattern.layout.pages.count) pages")
+                Text("Parts: \(d.unfolding?.parts.count ?? 0), pages: \(model.pattern.layout.pages.count)")
                 if !d.settings.author.isEmpty { Text(d.settings.author).lineLimit(1) }
                 if !d.settings.comment.isEmpty { Text(d.settings.comment).lineLimit(1).help(d.settings.comment) }
             }
@@ -83,6 +88,45 @@ private struct InfoBar: View {
             }
         }
         .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 12).frame(height: 34)
+    }
+}
+
+/// The sheets a part is on. Parts beside the paper are easily missed, because they are never printed.
+private struct PageLabel: View {
+    let model: ViewerModel
+    let part: Int
+
+    var body: some View {
+        if model.pageList(part).isEmpty {
+            Text("Not on any page").foregroundStyle(.red)
+        } else if !model.pattern.isPrinted(part) {
+            Text("Page \(model.pageList(part)), not printed").foregroundStyle(.red)
+        } else {
+            Text("Page \(model.pageList(part))").foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct ManualBar: View {
+    let model: ViewerModel
+    let manual: ViewerModel.Manual
+
+    var body: some View {
+        HStack(spacing: 10) {
+            switch manual {
+            case .writing(let done):
+                Text("Writing the assembly manual…")
+                ProgressView(value: min(1, done)).frame(maxWidth: 240)
+                Button("Cancel") { model.cancelManual() }
+            case .saved(let url):
+                Label("Assembly manual saved.", systemImage: "checkmark.circle.fill")
+                Button("Open") { NSWorkspace.shared.open(url) }
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                Button("Close") { model.dismissManual() }
+            }
+            Spacer()
+        }
+        .font(.callout).padding(.horizontal, 12).padding(.vertical, 6)
     }
 }
 
@@ -111,6 +155,12 @@ extension PDOWarning {
         case .unreadableSettings: String(localized: "The page settings could not be read. A4 paper is assumed, so page breaks may differ.")
         case .unknownPaperType(let t): String(localized: "Unknown paper size (\(t)). A4 is assumed, so page breaks may differ.")
         case .unknownLineTypes(let n): String(localized: "\(n) lines have an unknown type and are drawn by their fold angle.")
+        case .unknownLineStyles(let n): String(localized: "\(n) line styles are unknown, so those lines may look different from the original.")
+        case .guessedTextEncoding: String(localized: "The file does not say which language its texts use, so names may look wrong.")
+        case .partsOffSheet(let n): String(localized: "\(n) parts lie outside the paper and are not printed.")
+        case .partsWithoutSheet(let n): String(localized: "\(n) parts have a damaged position and are missing from the pattern.")
+        case .facesWithoutPart(let n): String(localized: "\(n) faces of the 3D model are not in the pattern.")
+        case .unresolvedEdges(let n): String(localized: "\(n) edges have no number, because the file does not say whether to fold or glue them.")
         }
     }
 }
@@ -125,9 +175,9 @@ struct AssemblyBar: View {
                 HStack(spacing: 10) {
                     Button { model.goToGroup(offset: -1) } label: { Image(systemName: "backward.end.fill") }
                         .help("Previous group").accessibilityLabel("Previous group")
-                    Button { model.go(to: model.stepIndex - 1) } label: { Label("Back", systemImage: "chevron.left") }
+                    Button { model.advance(by: -1) } label: { Label("Back", systemImage: "chevron.left") }
                         .keyboardShortcut(.leftArrow, modifiers: []).disabled(model.stepIndex == 0)
-                    Button { model.go(to: model.stepIndex + 1) } label: { Label("Next", systemImage: "chevron.right") }
+                    Button { model.advance(by: 1) } label: { Label("Next", systemImage: "chevron.right") }
                         .keyboardShortcut(.rightArrow, modifiers: []).buttonStyle(.borderedProminent)
                         .disabled(model.stepIndex + 1 >= plan.steps.count)
                     Button { model.goToGroup(offset: 1) } label: { Image(systemName: "forward.end.fill") }
@@ -135,27 +185,49 @@ struct AssemblyBar: View {
                     Text("Step \(model.stepIndex + 1) of \(plan.steps.count)").bold().monospacedDigit()
                     Text("Group \(step.group + 1) of \(plan.groups.count), part \(model.stepIndex - group.lowerBound + 1) of \(group.count)")
                         .foregroundStyle(.secondary).monospacedDigit()
+                    if model.position.isLookingAround {
+                        Button("Return to step \(model.position.reached + 1)") { model.look(at: model.position.reached) }
+                            .help("Your progress was kept while you looked at another part")
+                        Button("Continue from here") { model.continueFromHere() }
+                    }
                     Spacer()
                     Toggle("Show whole model", isOn: $model.showsWholeModel)
                         .help("See where this group belongs on the finished model")
                     Label("Suggested order", systemImage: "info.circle").foregroundStyle(.secondary)
-                        .help("PDO files contain no building order. This one is worked out from the edges that belong together.")
+                        .help("PDO files contain no building order. This one goes from the inside to the outside, measured on the 3D model.")
                 }
                 HStack(spacing: 10) {
                     Button { model.reveal(step.part) } label: {
                         Text("Part \(model.partName(step.part))").bold()
-                        if let page = model.pageNumber(step.part) { Text("Page \(page)").foregroundStyle(.secondary) }
+                        PageLabel(model: model, part: step.part)
                     }
-                    instructions(step, isLast: model.stepIndex == group.upperBound - 1, isOnlyGroup: plan.groups.count == 1)
+                    instructions(step)
                 }
                 .font(.callout)
+                if plan.groups.count > 1 { surroundings }
             }
             .padding(.horizontal, 12).padding(.vertical, 8)
         }
     }
 
     @ViewBuilder
-    private func instructions(_ step: AssemblyStep, isLast: Bool, isOnlyGroup: Bool) -> some View {
+    private var surroundings: some View {
+        let lines = model.surroundings
+        Label {
+            if lines.isEmpty {
+                Text("The file does not say where this group attaches. Use its 3D position.")
+            } else {
+                lines.reduce(Text(verbatim: "")) { text, l in
+                    text + (l.isImportant ? Text(verbatim: l.line + "  ").bold().foregroundColor(.red) : Text(verbatim: l.line + "  "))
+                }
+                .help(lines.map(\.line).joined(separator: "\n"))
+            }
+        } icon: { Image(systemName: "cube.transparent") }
+        .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+    }
+
+    @ViewBuilder
+    private func instructions(_ step: AssemblyStep) -> some View {
         let numbered = Array(step.joins.enumerated())
         let others = Dictionary(grouping: numbered.filter { !$0.element.isSelfJoin }, by: { $0.element.otherPart })
         ScrollView(.horizontal, showsIndicators: false) {
@@ -165,7 +237,7 @@ struct AssemblyBar: View {
                         HStack(spacing: 4) {
                             badges(others[part]!.map(\.offset))
                             Text("glue to \(model.partName(part))")
-                            if let page = model.pageNumber(part) { Text("Page \(page)").foregroundStyle(.secondary) }
+                            PageLabel(model: model, part: part)
                         }
                     }
                     .buttonStyle(.plain).help("Show this part in the pattern")
@@ -175,10 +247,6 @@ struct AssemblyBar: View {
                     HStack(spacing: 4) { badges(own); Text("glue the part to itself") }
                 }
                 if step.joins.isEmpty { Text("Cut out and fold.").foregroundStyle(.secondary) }
-                if isLast && !isOnlyGroup {
-                    Label("Group finished. The file does not say where it attaches; use its 3D position.", systemImage: "cube.transparent")
-                        .foregroundStyle(.secondary)
-                }
             }
         }
     }
@@ -197,17 +265,23 @@ struct AssemblyBar: View {
 
 // MARK: Menu
 
-private struct ViewerKey: FocusedValueKey { typealias Value = ViewerModel }
+struct ViewerFocus { let model: ViewerModel, title: String }
+private struct ViewerKey: FocusedValueKey { typealias Value = ViewerFocus }
 extension FocusedValues {
-    var viewer: ViewerModel? {
+    var viewer: ViewerFocus? {
         get { self[ViewerKey.self] }
         set { self[ViewerKey.self] = newValue }
     }
 }
 
-struct PrintCommand: View {
-    @FocusedValue(\.viewer) private var model
+struct PaperCommands: View {
+    @FocusedValue(\.viewer) private var focus
     var body: some View {
-        Button("Print…") { model?.printPattern() }.keyboardShortcut("p").disabled(model?.printablePages.isEmpty ?? true)
+        Button("Save Pattern as PDF…") { focus.map { $0.model.exportPDF(suggestedName: $0.title) } }
+            .disabled(focus?.model.printablePages.isEmpty ?? true)
+        Button("Save Assembly Manual…") { focus.map { $0.model.exportManual(suggestedName: $0.title) } }
+            .disabled(focus?.model.steps.isEmpty ?? true)
+        Divider()
+        Button("Print…") { focus?.model.printPattern() }.keyboardShortcut("p").disabled(focus?.model.printablePages.isEmpty ?? true)
     }
 }

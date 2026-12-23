@@ -13,8 +13,9 @@ let package = Package(
     targets: [
         .target(name: "PDOKit"),
         .target(name: "PDORender", dependencies: ["PDOKit"]),
-        .executableTarget(name: "PDOViewer", dependencies: ["PDOKit", "PDORender"]),
-        .executableTarget(name: "pdoinfo", dependencies: ["PDOKit", "PDORender"]),
-        .testTarget(name: "PDOKitTests", dependencies: ["PDOKit", "PDORender"]),
+        .target(name: "PDOGuide", dependencies: ["PDOKit", "PDORender"]),
+        .executableTarget(name: "PDOViewer", dependencies: ["PDOKit", "PDORender", "PDOGuide"]),
+        .executableTarget(name: "pdoinfo", dependencies: ["PDOKit", "PDORender", "PDOGuide"]),
+        .testTarget(name: "PDOKitTests", dependencies: ["PDOKit", "PDORender", "PDOGuide", "PDOViewer"]),
     ]
 )

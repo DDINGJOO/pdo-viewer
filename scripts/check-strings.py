@@ -8,7 +8,7 @@ calls = r'(?:String\(localized: |Text\(|Label\(|Button\(|Toggle\(|Picker\(|\.hel
 def key(text):
     # String-valued interpolations become %@, everything else in this app is an Int.
     return re.sub(r'\\\(((?:[^()]|\((?:[^()]|\([^()]*\))*\))*)\)',
-                  lambda m: "%@" if re.search(r"partName|reason|^m$", m[1]) else "%lld", text)
+                  lambda m: "%@" if re.search(r"partName|pageList|suggestedName|reason|^m$", m[1]) else "%lld", text)
 used = {key(t) for t in re.findall(calls, source)}
 missing, unused = sorted(used - ko), sorted(ko - used)
 for t in missing: print("no Korean text:", t)

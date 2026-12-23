@@ -18,8 +18,17 @@ public enum AssemblyMarks {
             [(join.part, join.face), (join.otherPart, join.otherFace)].compactMap { part, face in
                 geometry.parts[part].segments.first {
                     $0.face == face && Set([$0.vertexA, $0.vertexB]) == Set([join.vertexA, join.vertexB])
-                }.map { EdgeMark(a: $0.a, b: $0.b, label: label(i), color: color(i)) }
+                }.map {
+                    EdgeMark(a: $0.a, b: $0.b, outward: outward($0, geometry.parts[part]), label: label(i), color: color(i))
+                }
             }
         }
+    }
+
+    private static func outward(_ s: PatternGeometry.Segment, _ part: PatternGeometry.PartShape) -> SIMD2<Double> {
+        guard let face = part.faces.first(where: { $0.face == s.face }), simd_distance(s.a, s.b) > 0 else { return .zero }
+        // Edges run along the outline, so its turning direction tells the outside, even on concave faces.
+        let along = simd_normalize(s.b - s.a)
+        return signedArea(face.points) > 0 ? SIMD2(along.y, -along.x) : SIMD2(-along.y, along.x)
     }
 }

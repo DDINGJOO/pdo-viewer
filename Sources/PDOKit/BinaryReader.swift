@@ -15,7 +15,10 @@ struct BinaryReader {
     var stringShift: UInt8 = 0
     /// Two bytes per character (UTF-16LE) instead of a Windows code page.
     var wideStrings = false
-    var narrowEncoding = BinaryReader.encoding(windowsCodePage: 932)
+    /// Encodings of narrow strings, tried in order. More than one means the file does not say.
+    var narrowEncodings = [BinaryReader.encoding(windowsCodePage: 932)]
+    /// A string with letters outside ASCII was read without knowing its encoding.
+    private(set) var guessedText = false
 
     init(_ data: Data) { bytes = [UInt8](data) }
 
@@ -93,8 +96,21 @@ struct BinaryReader {
         }
         let data = Data(text)
         if wideStrings { return String(decoding: text.utf16LE, as: UTF16.self) }
-        return String(data: data, encoding: narrowEncoding)
-            ?? String(data: data, encoding: .isoLatin1) ?? ""
+        if text.allSatisfy({ $0 < 0x80 }) { return String(decoding: text, as: UTF8.self) }
+        if narrowEncodings.count > 1 { guessedText = true }
+        for encoding in narrowEncodings {
+            guard let s = String(data: data, encoding: encoding), Self.isPlausible(s) else { continue }
+            return s
+        }
+        guessedText = true
+        return String(data: data, encoding: .isoLatin1) ?? ""
+    }
+
+    /// Wrongly decoded text often contains private or control characters.
+    private static func isPlausible(_ s: String) -> Bool {
+        !s.unicodeScalars.contains {
+            $0.properties.generalCategory == .privateUse || $0 == "\u{FFFD}" || (0x80..<0xA0).contains($0.value)
+        }
     }
 }
 

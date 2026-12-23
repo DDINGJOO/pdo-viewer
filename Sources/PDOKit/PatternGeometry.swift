@@ -32,6 +32,12 @@ public struct PatternGeometry: Sendable {
 
     public let parts: [PartShape]
 
+    /// An edge as seen from one of its faces.
+    struct EdgeSide: Hashable {
+        var face, low, high: Int
+        init(_ face: Int, _ v1: Int, _ v2: Int) { (self.face, low, high) = (face, min(v1, v2), max(v1, v2)) }
+    }
+
     public init(document: PDODocument) {
         guard let unfolding = document.unfolding else { parts = []; return }
         var shapes = [PartShape](repeating: PartShape(), count: unfolding.parts.count)
@@ -45,8 +51,18 @@ public struct PatternGeometry: Sendable {
                 shapes[p].area += abs(signedArea(points))
             }
         }
+        // Face on the other side of each edge: a flap ends up on that face, so it folds the same way.
+        let glued = document.objects.map { object in
+            var other: [EdgeSide: Int] = [:]
+            for e in object.edges {
+                guard let b = e.faceB else { continue }
+                other[EdgeSide(e.faceA, e.vertexA, e.vertexB)] = b
+                other[EdgeSide(b, e.vertexA, e.vertexB)] = e.faceA
+            }
+            return other
+        }
         for (p, part) in unfolding.parts.enumerated() where document.objects.indices.contains(part.object) {
-            let object = document.objects[part.object]
+            let object = document.objects[part.object], partners = glued[part.object]
             let origin = SIMD2(part.bounds.x, part.bounds.y)
             for line in part.lines {
                 let face = object.faces[line.first.face]
@@ -64,7 +80,10 @@ public struct PatternGeometry: Sendable {
                 } else if document.settings.showFlaps, corner.hasFlap,
                           let flap = Self.flap(corner, a, b, clockwise: signedArea(face.corners.map(\.position)) > 0) {
                     shapes[p].flaps.append(flap)
-                    kind = line.type == 2 ? .valley : .mountain
+                    let bend = partners[EdgeSide(line.first.face, corner.vertex, next.vertex)].map {
+                        Self.bend(object, line.first.face, $0, from: corner.vertex, to: next.vertex)
+                    } ?? 0
+                    kind = line.type == 1 ? .mountain : line.type == 2 || bend > 0 ? .valley : .mountain
                 }
                 if line.type == 3 { hidden = true }
                 shapes[p].segments.append(Segment(

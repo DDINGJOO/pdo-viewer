@@ -1,31 +1,8 @@
-import CryptoKit
 import PDFKit
+import PDOGuide
 import PDOKit
 import PDORender
 import SwiftUI
-
-/// Everything derived from a file once, when it is opened.
-final class LoadedPattern {
-    let document: PDODocument
-    let geometry: PatternGeometry
-    let layout: PageLayout
-    let plan: AssemblyPlan
-    let renderer: PatternRenderer
-    let repeatedNames: Set<String>
-    /// Identifies the file's content, so a renamed or moved file keeps its progress.
-    let id: String
-
-    init(_ data: Data) throws {
-        document = try PDOParser.parse(data)
-        geometry = PatternGeometry(document: document)
-        layout = PageLayout(document: document, geometry: geometry)
-        plan = AssemblyPlan(document: document, geometry: geometry)
-        renderer = PatternRenderer(document: document, geometry: geometry)
-        let names = Dictionary(grouping: document.unfolding?.parts ?? [], by: \.name)
-        repeatedNames = Set(names.filter { $0.value.count > 1 }.keys)
-        id = SHA256.hash(data: data).prefix(12).map { String(format: "%02x", $0) }.joined()
-    }
-}
 
 @MainActor
 final class ViewerModel: ObservableObject {
@@ -40,7 +17,15 @@ final class ViewerModel: ObservableObject {
         }
     }
     @Published var selected: Int?
-    @Published private(set) var stepIndex: Int
+    @Published private(set) var position: BuildPosition {
+        didSet {
+            if position.shown != oldValue.shown { focus() }
+            if position.reached != oldValue.reached {
+                UserDefaults.standard.set(steps[position.reached].part, forKey: Self.reachedKey(pattern))
+            }
+        }
+    }
+    var stepIndex: Int { position.shown }
     /// Show the complete model faintly to see where the current group belongs.
     @Published var showsWholeModel = UserDefaults.standard.bool(forKey: "showsWholeModel") {
         didSet { UserDefaults.standard.set(showsWholeModel, forKey: "showsWholeModel") }
@@ -48,15 +33,21 @@ final class ViewerModel: ObservableObject {
     /// Part the pattern view should scroll to; the counter makes repeated requests distinct.
     @Published private(set) var focusRequest: (part: Int, serial: Int)?
 
-    private var stepKey: String { "step." + pattern.id }
+    enum Manual: Equatable { case writing(Double), saved(URL) }
+    @Published private(set) var manual: Manual?
+    private var manualWork: Task<Data, Error>?
+
+    // The part is stored, not the step, because a later version of the app may suggest another order.
+    private static func reachedKey(_ pattern: LoadedPattern) -> String { "reachedPart." + pattern.id }
 
     init(_ pattern: LoadedPattern) {
         self.pattern = pattern
         // Reopening a half-built model continues where the builder stopped.
         let assembling = UserDefaults.standard.bool(forKey: "assembling." + pattern.id) && !pattern.plan.steps.isEmpty
         _mode = Published(initialValue: assembling ? .assemble : .browse)
-        let saved = UserDefaults.standard.integer(forKey: "step." + pattern.id)
-        _stepIndex = Published(initialValue: pattern.plan.steps.indices.contains(saved) ? saved : 0)
+        let part = UserDefaults.standard.object(forKey: Self.reachedKey(pattern)) as? Int
+        let reached = part.flatMap { pattern.plan.stepOfPart.indices.contains($0) ? pattern.plan.stepOfPart[$0] : nil } ?? 0
+        _position = Published(initialValue: BuildPosition(reached: reached, of: pattern.plan.steps.count))
         focus()
     }
 
@@ -65,28 +56,25 @@ final class ViewerModel: ObservableObject {
     var marks: [EdgeMark] { step.map { AssemblyMarks.pattern($0, geometry: pattern.geometry) } ?? [] }
     var printablePages: [PageLayout.Page] { pattern.layout.pages.filter { !$0.isOffSheet } }
 
-    func go(to index: Int) {
-        guard steps.indices.contains(index), index != stepIndex else { return }
-        stepIndex = index
-        UserDefaults.standard.set(index, forKey: stepKey)
-        focus()
-    }
+    func look(at index: Int) { position.look(at: index) }
+    func advance(by offset: Int) { position.advance(by: offset) }
+    func continueFromHere() { position.continueFromHere() }
 
     func goToGroup(offset: Int) {
         guard let step else { return }
         let groups = pattern.plan.groups
         // "Previous" first returns to the start of the current group.
         if offset < 0, stepIndex > groups[step.group].steps.lowerBound {
-            go(to: groups[step.group].steps.lowerBound)
+            look(at: groups[step.group].steps.lowerBound)
         } else if groups.indices.contains(step.group + offset) {
-            go(to: groups[step.group + offset].steps.lowerBound)
+            look(at: groups[step.group + offset].steps.lowerBound)
         }
     }
 
-    /// A click in either view. While assembling it jumps to the step that adds the part.
+    /// A click in either view. While assembling it shows the step that adds the part.
     func pick(_ part: Int?, scroll: Bool) {
         if mode == .assemble {
-            if let part, let s = pattern.plan.stepOfPart[part] { go(to: s) }
+            if let part, let s = pattern.plan.stepOfPart[part] { look(at: s) }
         } else {
             selected = part
             if scroll, let part { reveal(part) }
@@ -97,14 +85,14 @@ final class ViewerModel: ObservableObject {
 
     private func focus() { if let step { reveal(step.part) } }
 
-    func partName(_ part: Int) -> String {
-        let name = pattern.document.unfolding?.parts[part].name ?? ""
-        if name.isEmpty { return "#\(part + 1)" }
-        // Many patterns reuse names, which would read as "glue A to A".
-        return pattern.repeatedNames.contains(name) ? "\(name) #\(part + 1)" : name
-    }
+    func partName(_ part: Int) -> String { pattern.partName(part) }
+    func pageList(_ part: Int) -> String { pattern.pageNumbers(part).map(String.init).joined(separator: ", ") }
 
-    func pageNumber(_ part: Int) -> Int? { pattern.layout.pageOfPart[part].map { $0 + 1 } }
+    /// How the group on screen sits among the others.
+    var surroundings: [(line: String, isImportant: Bool)] {
+        step.map { Self.wording.surroundings(of: $0.group, in: pattern.plan) } ?? []
+    }
+    private static let wording = GuideText(korean: Bundle.main.preferredLocalizations.first == "ko")
 
     // MARK: Paper
 
@@ -116,12 +104,52 @@ final class ViewerModel: ObservableObject {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
         panel.nameFieldStringValue = suggestedName + ".pdf"
+        let missing = steps.count { !pattern.isPrinted($0.part) }
+        if missing > 0 { panel.message = String(localized: "\(missing) parts lie outside the paper and will not be in the PDF.") }
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
             guard let data = pdf() else { throw CocoaError(.fileWriteUnknown) }
             try data.write(to: url)
         } catch { NSAlert(error: error).runModal() }
     }
+
+    func exportManual(suggestedName: String) {
+        guard manualWork == nil else { return }
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.pdf]
+        panel.nameFieldStringValue = String(localized: "\(suggestedName) assembly manual") + ".pdf"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            do { try await writeManual(title: suggestedName, to: url) } catch { NSAlert(error: error).runModal() }
+        }
+    }
+
+    /// Writes the step-by-step manual. Takes seconds to a minute, so it runs beside the window.
+    /// Cancelling is not an error and leaves an existing file as it was.
+    func writeManual(title: String, to url: URL) async throws {
+        guard manualWork == nil else { return }
+        let (pattern, text) = (pattern, Self.wording)
+        let work = Task.detached(priority: .userInitiated) { [weak self] in
+            try GuideExporter(pattern, title: title, text: text).data { done in
+                try Task.checkCancellation()
+                Task { @MainActor in if case .writing = self?.manual { self?.manual = .writing(done) } }
+            }
+        }
+        (manualWork, manual) = (work, .writing(0))
+        defer { manualWork = nil }
+        do {
+            let data = try await work.value
+            guard !work.isCancelled else { manual = nil; return }
+            try data.write(to: url, options: .atomic)
+            manual = .saved(url)
+        } catch {
+            manual = nil
+            if !(error is CancellationError) { throw error }
+        }
+    }
+
+    func cancelManual() { manualWork?.cancel() }
+    func dismissManual() { if case .saved = manual { manual = nil } }
 
     func printPattern() {
         guard let data = pdf(), let document = PDFDocument(data: data) else { NSSound.beep(); return }

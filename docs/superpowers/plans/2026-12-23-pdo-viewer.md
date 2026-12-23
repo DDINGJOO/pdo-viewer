@@ -59,3 +59,12 @@ Files: `Sources/PDOViewer/*`, `Sources/PDOViewer/Resources/{ko,en}.lproj/Localiz
 Files: `scripts/build-app.sh`, `README.md`, `README.en.md`, `LICENSE`, `.github/workflows/ci.yml`
 - [ ] 앱 번들(파일 연결 포함)과 zip 생성, 새로 푼 앱이 열리는지 확인, 독립 리뷰, 커밋
 - [ ] GitHub 공개는 계정 확인 후
+
+### Task 6: 안쪽부터 쌓는 순서와 조립 설명서 (2026-12-23 추가)
+
+**Files:** `Sources/PDOKit/Nesting.swift`, `Clustering.swift`, `Assembly.swift`, `Sources/PDOGuide/*`
+
+- [x] 순서: 상자 속 상자, 뚜껑 열린 상자, 중심에 붙는 작은 덩어리, 닫히기 전에 넣을 것. 파일 순서·크기·방향이 달라도 같은 결과
+- [x] 설명서 PDF, 옵션 파일(없는 이름은 오류), 취소와 진행 표시, 앱 버튼
+- [x] 독립 리뷰(e802a4b)에서 나온 문제 수정과 테스트 추가
+- [ ] 바뀐 부분의 독립 리뷰

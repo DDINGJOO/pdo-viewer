@@ -9,39 +9,51 @@ public let pointsPerMillimetre = 72 / 25.4
 /// A numbered, coloured marker on a glued edge.
 public struct EdgeMark: Sendable {
     public var a, b: SIMD2<Double>
+    /// Unit vector pointing away from the part.
+    public var outward: SIMD2<Double>
     public var label: String
     public var color: RGBA
-    public init(a: SIMD2<Double>, b: SIMD2<Double>, label: String, color: RGBA) {
-        (self.a, self.b, self.label, self.color) = (a, b, label, color)
+    public init(a: SIMD2<Double>, b: SIMD2<Double>, outward: SIMD2<Double> = .zero, label: String, color: RGBA) {
+        (self.a, self.b, self.outward, self.label, self.color) = (a, b, outward, label, color)
     }
 }
 
 /// Draws the pattern into any Core Graphics context, so screen, PDF and printer look the same.
-/// Not Sendable because of the image cache; use one renderer per thread.
-public final class PatternRenderer {
+public final class PatternRenderer: Sendable {
     public struct Options {
         /// Line width in millimetres.
         public var lineWidth = 0.12
         /// Parts drawn at full strength. `nil` draws everything normally.
         public var emphasized: Set<Int>?
+        /// Draws just these parts, without texts and pictures. `nil` draws everything.
+        public var only: Set<Int>?
         public var selected: Int?
         public var marks: [EdgeMark] = []
         /// Upper limit; marks on short edges are smaller so that neighbours do not overlap.
         public var markFontSize = 3.0
+        /// Enlarges the dashes of fold lines, for drawings that are not life size.
+        public var dashScale = 1.0
+        /// Puts the numbers beside the edge instead of on it, for parts narrower than a number.
+        public var marksOutside = false
+        /// Turns the numbers, so they stay upright when the context is rotated.
+        public var markTurn = 0.0
         public init() {}
     }
 
     public let document: PDODocument
     public let geometry: PatternGeometry
-    private var images: [Int: CGImage] = [:]
+    /// Pictures of the textured materials, by material.
+    public let images: [Int: CGImage]
 
     public init(document: PDODocument, geometry: PatternGeometry) {
         (self.document, self.geometry) = (document, geometry)
-        for (i, m) in document.materials.enumerated() { images[i] = m.texture.flatMap(Self.image) }
+        images = Dictionary(uniqueKeysWithValues: document.materials.enumerated().compactMap { i, m in
+            m.texture.flatMap(Self.image).map { (i, $0) }
+        })
     }
 
     public static func image(_ t: Texture) -> CGImage? {
-        guard let provider = CGDataProvider(data: Data(t.rgb) as CFData) else { return nil }
+        guard let provider = CGDataProvider(data: t.rgb as CFData) else { return nil }
         return CGImage(
             width: t.width, height: t.height, bitsPerComponent: 8, bitsPerPixel: 24, bytesPerRow: t.width * 3,
             space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: [], provider: provider,
@@ -54,15 +66,17 @@ public final class PatternRenderer {
         defer { ctx.restoreGState() }
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
-        for image in document.unfolding?.imagesBelow ?? [] { draw(image, in: ctx) }
-        for (i, part) in geometry.parts.enumerated() where part.bounds.touches(area) {
+        if options.only == nil { for image in document.unfolding?.imagesBelow ?? [] { draw(image, in: ctx) } }
+        for (i, part) in geometry.parts.enumerated() where part.bounds.touches(area) && options.only?.contains(i) ?? true {
             ctx.saveGState()
             if let e = options.emphasized, !e.contains(i) { ctx.setAlpha(0.22) }
             draw(part, selected: options.selected == i, options, in: ctx)
             ctx.restoreGState()
         }
-        for image in document.unfolding?.imagesAbove ?? [] { draw(image, in: ctx) }
-        for text in document.unfolding?.texts ?? [] { draw(text, in: ctx) }
+        if options.only == nil {
+            for image in document.unfolding?.imagesAbove ?? [] { draw(image, in: ctx) }
+            for text in document.unfolding?.texts ?? [] { draw(text, in: ctx) }
+        }
         for mark in options.marks { draw(mark, options, in: ctx) }
     }
 
@@ -86,27 +100,24 @@ public final class PatternRenderer {
         ctx.setLineWidth(options.lineWidth)
         if document.settings.cutStyle != .none {
             for f in part.flaps { ctx.addLines(between: f.map(\.cgPoint)) }
-            stroke(part.segments.filter { $0.kind == .cut && !$0.isHidden }, .solid, in: ctx)
+            stroke(part.segments.filter { $0.kind == .cut && !$0.isHidden }, [], options, in: ctx)
         }
         // Folds always differ on paper even if the author used the same style for both.
         let settings = document.settings
         if settings.mountainStyle != .none {
-            stroke(part.segments.filter { $0.kind == .mountain && !$0.isHidden }, .mountain, in: ctx)
+            stroke(part.segments.filter { $0.kind == .mountain && !$0.isHidden }, Self.mountainDash, options, in: ctx)
         }
         if settings.valleyStyle != .none {
-            stroke(part.segments.filter { $0.kind == .valley && !$0.isHidden }, .valley, in: ctx)
+            stroke(part.segments.filter { $0.kind == .valley && !$0.isHidden }, Self.valleyDash, options, in: ctx)
         }
     }
 
-    private enum Dash { case solid, mountain, valley }
+    /// Dash patterns in millimetres.
+    public static let mountainDash = [1.6, 0.9], valleyDash = [2.6, 0.8, 0.4, 0.8]
 
-    private func stroke(_ segments: [PatternGeometry.Segment], _ dash: Dash, in ctx: CGContext) {
+    private func stroke(_ segments: [PatternGeometry.Segment], _ dash: [Double], _ options: Options, in ctx: CGContext) {
         for s in segments { ctx.move(to: s.a.cgPoint); ctx.addLine(to: s.b.cgPoint) }
-        switch dash {
-        case .solid: ctx.setLineDash(phase: 0, lengths: [])
-        case .mountain: ctx.setLineDash(phase: 0, lengths: [1.6, 0.9])
-        case .valley: ctx.setLineDash(phase: 0, lengths: [2.6, 0.8, 0.4, 0.8])
-        }
+        ctx.setLineDash(phase: 0, lengths: dash.map { $0 * options.dashScale })
         ctx.strokePath()
         ctx.setLineDash(phase: 0, lengths: [])
     }
@@ -160,10 +171,15 @@ public final class PatternRenderer {
         ctx.concatenate(CGAffineTransform(a: t.columns.0.x, b: t.columns.0.y, c: t.columns.1.x,
                                           d: t.columns.1.y, tx: o.x, ty: o.y))
         // Textures repeat, so cover every tile the triangle touches.
-        let low = u.reduce(u[0], simd_min), high = u.reduce(u[0], simd_max)
-        guard simd_reduce_max(abs(low)) < 1000, simd_reduce_max(high - low) < 64 else { return }
-        for x in Int(low.x.rounded(.down))...Int(high.x.rounded(.down)) {
-            for y in Int(low.y.rounded(.down))...Int(high.y.rounded(.down)) {
+        let low = u.reduce(u[0], simd_min).rounded(.down), high = u.reduce(u[0], simd_max).rounded(.down)
+        guard simd_reduce_max(abs(low)) < 1e6, simd_reduce_max(high - low) < 64 else {
+            // Too many repeats to draw one by one. A single stretched copy at least keeps the colours.
+            ctx.interpolationQuality = .low
+            ctx.draw(image, in: CGRect(x: low.x, y: low.y, width: high.x - low.x + 1, height: high.y - low.y + 1))
+            return
+        }
+        for x in Int(low.x)...Int(high.x) {
+            for y in Int(low.y)...Int(high.y) {
                 drawUpright(image, CGRect(x: x, y: y, width: 1, height: 1), in: ctx)
             }
         }
@@ -222,14 +238,18 @@ public final class PatternRenderer {
         let font = CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)
         let line = Self.line(mark.label, font, CGColor(gray: 1, alpha: 1))
         let width = CTLineGetTypographicBounds(line, nil, nil, nil)
-        let centre = (mark.a + mark.b) / 2, h = size * 1.25
+        let h = size * 1.25, centre = (mark.a + mark.b) / 2 + (options.marksOutside ? mark.outward * h * 0.55 : .zero)
         let w = max(h, width + size * 0.4)
-        let badge = CGRect(x: centre.x - w / 2, y: centre.y - h / 2, width: w, height: h)
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.translateBy(x: centre.x, y: centre.y)
+        ctx.rotate(by: options.markTurn)
+        let badge = CGRect(x: -w / 2, y: -h / 2, width: w, height: h)
         ctx.addPath(CGPath(roundedRect: badge, cornerWidth: h / 2, cornerHeight: h / 2, transform: nil))
         ctx.setFillColor(mark.color.cgColor)
         ctx.fillPath()
         draw(mark.label, font, CGColor(gray: 1, alpha: 1),
-             at: CGPoint(x: centre.x - width / 2, y: centre.y + size * 0.36), in: ctx)
+             at: CGPoint(x: -width / 2, y: size * 0.36), in: ctx)
     }
 
     private func path(_ points: [SIMD2<Double>]) -> CGPath {
